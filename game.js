@@ -1972,31 +1972,22 @@
 
   function buildCareerShift(tierIndex) {
     const cfg = TIER_CONFIGS[clamp(Number(tierIndex) || 0, 0, TIERS.length - 1)];
-    const indices = shuffled(PLAY_TYPES.map((_, i) => i));
-    const variantByType = new Array(PLAY_TYPES.length).fill('standard');
-    let cursor = 0;
-    for (const [variantKey, count] of [['tight', cfg.mix.borderline], ['obvious', cfg.mix.obvious], ['standard', cfg.mix.standard]]) {
-      for (let k = 0; k < count && cursor < indices.length; k++) variantByType[indices[cursor++]] = variantKey;
-    }
-    const picks = PLAY_TYPES.map((t, i) => t.variants[variantByType[i]]);
-    let arr = shuffled(picks);
-    // Every play type appears once; keep the order free of back-to-back repeats.
-    for (let attempt = 0; attempt < 40; attempt++) {
-      let ok = true;
-      for (let i = 1; i < arr.length; i++) if (arr[i].type === arr[i - 1].type) { ok = false; break; }
-      if (ok) break;
-      arr = shuffled(arr);
-    }
+    const variantSlots = shuffled([
+      ...Array(cfg.mix.borderline).fill('tight'),
+      ...Array(cfg.mix.obvious).fill('obvious'),
+      ...Array(cfg.mix.standard).fill('standard')
+    ]);
+    // Each play type appears once, so back-to-back repeats cannot occur.
+    const arr = shuffled(PLAY_TYPES).map((t, i) => t.variants[variantSlots[i]]);
     // Never open a fresh shift on a trap play.
-    if (arr[0] && arr[0].isObvious) {
+    if (arr[0].isObvious) {
       const j = arr.findIndex(p => !p.isObvious);
       if (j > 0) { const tmp = arr[0]; arr[0] = arr[j]; arr[j] = tmp; }
     }
     return arr;
   }
 
-  function buildShift(tierIndex = null) {
-    if (tierIndex !== null && tierIndex !== undefined) return buildCareerShift(tierIndex);
+  function buildQuickShift() {
     // Quick Shift quotas: 3–4 tight borderline, 2–3 obvious traps, 3–5 standard
     // borderline. Home-favored calls are balanced 4–6 against 4–6 away calls.
     let chosen = null;
@@ -2075,8 +2066,7 @@
   };
   const QUICK_CONFIG = {
     clockSec: 5.0, speed: 1.0, occlusion: 'none',
-    mix: { borderline: 3, obvious: 3, standard: 4 }, replayPenaltyPts: -100, replayHeatDelta: 15,
-    heatMult: 1.0, startHeat: 12, promoTarget: 80
+    replayPenaltyPts: -100, replayHeatDelta: 15, heatMult: 1.0, startHeat: 12
   };
   const HEADLINE_BANK = {
     masterclass: [
@@ -2175,8 +2165,7 @@
   }
   function applyCareerResult(info) {
     const prevTier = info.playedTier;
-    const cfg = TIER_CONFIGS[prevTier];
-    const promoTarget = cfg.promoTarget;
+    const promoTarget = TIER_CONFIGS[prevTier].promoTarget;
     let newTier = prevTier;
     let status = 'held';
     if (info.isRiot) {
@@ -2205,17 +2194,14 @@
     updateCareerUI();
     return {
       status, fromTier: prevTier, toTier: newTier, rating: info.composite,
-      accuracy: Math.round(info.accuracy), careerAccuracy: careerAccuracy(),
+      careerAccuracy: careerAccuracy(),
       weekTag: info.weekTag, composite: careerCumulativeRating(),
       promoTarget, nextTarget: TIER_CONFIGS[newTier].promoTarget
     };
   }
-  function saveRecentHeadline(entry) {
-    if (!entry) return;
+  function addRecentHeadline(entry) {
     career.headlines.unshift({ kicker: String(entry.kicker || ''), headline: String(entry.headline || '') });
     career.headlines = career.headlines.slice(0, 3);
-    saveCareer();
-    updateCareerUI();
   }
   function renderCareerResult(upd) {
     const titles = {
@@ -2605,7 +2591,7 @@
     state.headlineSaved = false;
     state.careerUpdate = null;
     el.careerResult.hidden = true;
-    state.plays = buildShift(state.mode === 'career' ? career.tier : null);
+    state.plays = state.mode === 'career' ? buildCareerShift(career.tier) : buildQuickShift();
     state.playIndex = 0;
     state.score = 0;
     state.streak = 0;
@@ -2963,10 +2949,15 @@
 
     buildCallLog(results);
 
+    if (!state.headlineSaved) {
+      state.headlineSaved = true;
+      addRecentHeadline(selected);
+    }
+
     if (state.mode === 'career') {
       if (!state.careerRecorded) {
         state.careerUpdate = applyCareerResult({
-          composite, accuracy, correctCount, calls: n, isRiot: !!isRiot,
+          composite, correctCount, calls: n, isRiot: !!isRiot,
           weekTag, playedWeek, playedTier
         });
         state.careerRecorded = true;
@@ -2974,13 +2965,10 @@
       renderCareerResult(state.careerUpdate);
       el.nextShiftBtn.textContent = career.tier === TIERS.length - 1 ? 'PLAY CHAMPIONSHIP' : 'PLAY NEXT WEEK';
     } else {
+      saveCareer();
+      updateCareerUI();
       el.careerResult.hidden = true;
       el.nextShiftBtn.textContent = 'PLAY NEXT SHIFT';
-    }
-
-    if (!state.headlineSaved) {
-      state.headlineSaved = true;
-      saveRecentHeadline(selected);
     }
 
     el.liveDeck.hidden = true;
@@ -3655,7 +3643,7 @@
       } else if (occ === 'tight-cut') {
         cam.zoom *= 1.07;
         if (t >= sc.keyTime - 0.5 && t <= sc.keyTime + 0.12) {
-          const closeCam = sc.cameras[1] || sc.cameras[0];
+          const closeCam = sc.cameras[1];
           cam = { x: closeCam.x, y: closeCam.y, zoom: closeCam.zoom * 0.92 };
         }
       } else if (occ === 'broadcast-block') {
@@ -4172,7 +4160,7 @@
   // ---------------------------------------------------------------------------
   // Career tier live-feed occlusion. Replay Assist always shows the clean feed.
   // ---------------------------------------------------------------------------
-  function drawForegroundDefender(c, x, y, s, alpha, number, tilt = 0, trim = 'rgba(255,106,26,.34)') {
+  function drawForegroundDefender(c, x, y, s, alpha, number, tilt = 0) {
     c.save();
     c.translate(x, y);
     c.rotate(tilt);
@@ -4199,7 +4187,7 @@
     c.beginPath();
     c.arc(0, -132, 45, Math.PI * 1.06, Math.PI * 1.72);
     c.stroke();
-    c.strokeStyle = trim;
+    c.strokeStyle = 'rgba(255,106,26,.34)';
     c.lineWidth = 5;
     c.beginPath();
     c.moveTo(-60, -65);

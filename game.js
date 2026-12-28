@@ -1,0 +1,3523 @@
+/* ==========================================================================
+   UNDER REVIEW
+   A mobile-first, portrait Canvas 2D officiating game.
+   Vanilla JS only. No external libraries, fonts, images or audio assets.
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // DOM shortcuts and small math helpers
+  // ---------------------------------------------------------------------------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const TAU = Math.PI * 2;
+  const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const invLerp = (a, b, v) => (b === a ? 0 : (v - a) / (b - a));
+  const smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+  const easeInOut = (t) => { t = clamp(t); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; };
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+  const easeInQuad = (t) => { t = clamp(t); return t * t; };
+  const lerpAngle = (a, b, t) => {
+    let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    return a + d * t;
+  };
+  const formatScore = (n) => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  const formatSigned = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  const formatClock = (seconds) => {
+    const s = Math.max(0, Math.floor(seconds));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  // Deterministic RNG for repeatable particles and debris shapes.
+  function seeded(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffled(list) {
+    const arr = list.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  // ---------------------------------------------------------------------------
+  // World constants
+  // ---------------------------------------------------------------------------
+  const FIELD = { goalX: 100, endX: 110, sidelineY: 53.33, hashA: 23.58, hashB: 35.42 };
+  const BASE_VIEW_WIDTH = 22;         // world yards visible at zoom 1
+  const SHOE_LEN = 0.46;              // used by scenarios for boundary foot math
+  const BALL_RX = 0.42;               // ball half-length in yards (nose offset)
+  const BALL_RY = 0.25;
+  const LOOSE_DT = 1 / 240;
+  const LOOSE_R = 0.24;
+
+  const TEAM = {
+    home: { name: 'HOME', jersey: '#F4F0E5', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C' },
+    away: { name: 'AWAY', jersey: '#EC5A1B', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C' }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Web Audio synth engine (zero assets)
+  // ---------------------------------------------------------------------------
+  const Sound = {
+    ctx: null,
+    master: null,
+    noiseBuf: null,
+    crowd: null,
+    currentCrowd: { heat: 0, mode: 'intro' },
+
+    init() {
+      if (this.ctx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { this.ctx = new AC(); } catch (err) { this.ctx = null; return; }
+      const ctx = this.ctx;
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.82;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -15; comp.knee.value = 20; comp.ratio.value = 5;
+      comp.attack.value = 0.004; comp.release.value = 0.2;
+      this.master.connect(comp); comp.connect(ctx.destination);
+
+      const len = Math.floor(ctx.sampleRate * 3);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this.noiseBuf = buf;
+      this._buildCrowd();
+    },
+
+    resume() {
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    },
+
+    _buildCrowd() {
+      const ctx = this.ctx;
+      const lowSrc = ctx.createBufferSource(); lowSrc.buffer = this.noiseBuf; lowSrc.loop = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320; lp.Q.value = 0.45;
+      const g1 = ctx.createGain(); g1.gain.value = 0.0001;
+      lowSrc.connect(lp); lp.connect(g1); g1.connect(this.master); lowSrc.start();
+
+      const hissSrc = ctx.createBufferSource(); hissSrc.buffer = this.noiseBuf; hissSrc.loop = true; hissSrc.playbackRate.value = 1.17;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 850; bp.Q.value = 0.55;
+      const g2 = ctx.createGain(); g2.gain.value = 0.0001;
+      hissSrc.connect(bp); bp.connect(g2); g2.connect(this.master); hissSrc.start(0, 1.1);
+
+      const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.3;
+      const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.001;
+      lfo.connect(lfoGain); lfoGain.connect(g2.gain); lfo.start();
+      const lfo2 = ctx.createOscillator(); lfo2.type = 'sine'; lfo2.frequency.value = 0.21;
+      const lfo2Gain = ctx.createGain(); lfo2Gain.gain.value = 0.001;
+      lfo2.connect(lfo2Gain); lfo2Gain.connect(g1.gain); lfo2.start();
+
+      this.crowd = { lp, bp, g1, g2, lfo, lfoGain, lfo2Gain };
+    },
+
+    setCrowd(heat, mode = 'live') {
+      this.currentCrowd = { heat, mode };
+      if (!this.ctx || !this.crowd) return;
+      const ctx = this.ctx, c = this.crowd;
+      const h = clamp(heat / 100);
+      let scale = 1, quiet = 1;
+      if (mode === 'replay') scale = 0.78;
+      else if (mode === 'resolved') scale = 0.9;
+      else if (mode === 'riot') scale = 1.7;
+      else if (mode === 'summary') { scale = 0.3; quiet = 0.25; }
+      else if (mode === 'intro') { scale = 0.45; quiet = 0.4; }
+      const t = ctx.currentTime, ramp = 0.3;
+      const lowBase = (0.006 + 0.118 * Math.pow(h, 1.5)) * scale * quiet;
+      const hiBase = (0.003 + 0.06 * Math.pow(h, 1.35)) * scale * quiet;
+      c.g1.gain.setTargetAtTime(lowBase, t, ramp);
+      c.g2.gain.setTargetAtTime(hiBase, t, ramp);
+      c.lp.frequency.setTargetAtTime(260 + 1250 * Math.pow(h, 1.4), t, ramp);
+      c.bp.frequency.setTargetAtTime(560 + 1200 * Math.pow(h, 1.2), t, ramp);
+      c.lfo.frequency.setTargetAtTime(0.22 + 1.9 * h, t, ramp);
+      c.lfoGain.gain.setTargetAtTime(hiBase * 0.38, t, ramp);
+      c.lfo2Gain.gain.setTargetAtTime(lowBase * 0.34, t, ramp);
+    },
+
+    // Crisp referee whistle: three FM-bent partials + breath noise, two-peep dip.
+    whistle(delay = 0, gain = 0.22) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime + delay, stop = t0 + 0.46;
+      const out = ctx.createGain(); out.gain.value = 0; out.connect(this.master);
+      const band = ctx.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 3000; band.Q.value = 2.1;
+      band.connect(out);
+      const voice = (type, freq, level) => {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq;
+        const g = ctx.createGain(); g.gain.value = level; o.connect(g); g.connect(band);
+        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 38;
+        const lg = ctx.createGain(); lg.gain.value = 170 + level * 260; lfo.connect(lg); lg.connect(o.frequency);
+        lfo.start(t0); lfo.stop(stop); o.start(t0); o.stop(stop);
+      };
+      voice('sine', 2820, 0.55); voice('triangle', 3235, 0.3); voice('sine', 4210, 0.13);
+      const n = ctx.createBufferSource(); n.buffer = this.noiseBuf;
+      const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 3300; nf.Q.value = 1.1;
+      const ng = ctx.createGain(); ng.gain.value = 0.15;
+      n.connect(nf); nf.connect(ng); ng.connect(out); n.start(t0, Math.random() * 2); n.stop(stop);
+      out.gain.setValueAtTime(0.0001, t0);
+      out.gain.linearRampToValueAtTime(gain, t0 + 0.012);
+      out.gain.linearRampToValueAtTime(gain * 0.86, t0 + 0.15);
+      out.gain.linearRampToValueAtTime(gain * 0.62, t0 + 0.2);
+      out.gain.linearRampToValueAtTime(gain * 0.9, t0 + 0.24);
+      out.gain.linearRampToValueAtTime(gain * 0.8, t0 + 0.31);
+      out.gain.exponentialRampToValueAtTime(0.0006, stop);
+    },
+
+    confirm(delay = 0.11) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime + delay;
+      const notes = [
+        { f: 1318.51, dt: 0, dur: 0.34, g: 0.13, type: 'sine' },
+        { f: 1975.53, dt: 0.075, dur: 0.42, g: 0.115, type: 'sine' },
+        { f: 2637.02, dt: 0.075, dur: 0.26, g: 0.035, type: 'triangle' }
+      ];
+      for (const note of notes) {
+        const o = ctx.createOscillator(); o.type = note.type; o.frequency.value = note.f;
+        const g = ctx.createGain(); const st = t0 + note.dt;
+        g.gain.setValueAtTime(0.0001, st);
+        g.gain.exponentialRampToValueAtTime(note.g, st + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, st + note.dur);
+        o.connect(g); g.connect(this.master); o.start(st); o.stop(st + note.dur + 0.03);
+      }
+    },
+
+    buzz(delay = 0.06, gain = 0.17) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime + delay, stop = t0 + 0.48;
+      const out = ctx.createGain(); out.gain.value = 0;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 760; lp.Q.value = 1.4;
+      lp.connect(out); out.connect(this.master);
+      for (const freq of [92, 137, 68]) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(freq, t0);
+        o.frequency.linearRampToValueAtTime(freq * 0.87, stop);
+        const g = ctx.createGain(); g.gain.value = freq === 137 ? 0.4 : 0.55;
+        o.connect(g); g.connect(lp); o.start(t0); o.stop(stop);
+      }
+      out.gain.setValueAtTime(0.0001, t0);
+      out.gain.exponentialRampToValueAtTime(gain, t0 + 0.014);
+      out.gain.setValueAtTime(gain, t0 + 0.24);
+      out.gain.exponentialRampToValueAtTime(0.0001, stop);
+    },
+
+    // Shutter click + rising zoom whoosh for entering Replay Assist.
+    shutter(delay = 0) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime + delay;
+      const n = ctx.createBufferSource(); n.buffer = this.noiseBuf;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.15;
+      f.frequency.setValueAtTime(340, t0);
+      f.frequency.exponentialRampToValueAtTime(2500, t0 + 0.18);
+      f.frequency.exponentialRampToValueAtTime(640, t0 + 0.44);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.2, t0 + 0.055);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.47);
+      n.connect(f); f.connect(g); g.connect(this.master); n.start(t0, Math.random() * 1.5); n.stop(t0 + 0.52);
+
+      for (const [dt, vol] of [[0, 0.13], [0.055, 0.085]]) {
+        const cn = ctx.createBufferSource(); cn.buffer = this.noiseBuf;
+        const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2300;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(vol, t0 + dt);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.03);
+        cn.connect(hp); hp.connect(cg); cg.connect(this.master); cn.start(t0 + dt, Math.random()); cn.stop(t0 + dt + 0.045);
+      }
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(170, t0);
+      o.frequency.exponentialRampToValueAtTime(530, t0 + 0.2);
+      o.frequency.exponentialRampToValueAtTime(260, t0 + 0.44);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0001, t0);
+      og.gain.exponentialRampToValueAtTime(0.06, t0 + 0.07);
+      og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.46);
+      o.connect(og); og.connect(this.master); o.start(t0); o.stop(t0 + 0.5);
+    },
+
+    camClick(up = false) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime;
+      const o = ctx.createOscillator(); o.type = 'triangle';
+      o.frequency.setValueAtTime(up ? 520 : 760, t0);
+      o.frequency.exponentialRampToValueAtTime(up ? 940 : 420, t0 + 0.07);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.045, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.085);
+      o.connect(g); g.connect(this.master); o.start(t0); o.stop(t0 + 0.1);
+    },
+
+    thud(vol = 0.12, delay = 0) {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime + delay;
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(96, t0); o.frequency.exponentialRampToValueAtTime(42, t0 + 0.16);
+      const g = ctx.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+      o.connect(g); g.connect(this.master); o.start(t0); o.stop(t0 + 0.22);
+      const n = ctx.createBufferSource(); n.buffer = this.noiseBuf;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 300;
+      const ng = ctx.createGain(); ng.gain.setValueAtTime(vol * 0.8, t0); ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
+      n.connect(lp); lp.connect(ng); ng.connect(this.master); n.start(t0, Math.random()); n.stop(t0 + 0.13);
+    },
+
+    riotSurge() {
+      if (!this.ctx) return;
+      const ctx = this.ctx, t0 = ctx.currentTime;
+      const n = ctx.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(260, t0); lp.frequency.exponentialRampToValueAtTime(1100, t0 + 0.5); lp.frequency.exponentialRampToValueAtTime(420, t0 + 2.2);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.3);
+      n.connect(lp); lp.connect(g); g.connect(this.master); n.start(t0, Math.random()); n.stop(t0 + 2.4);
+      this.thud(0.36, 0.02); this.thud(0.26, 0.3); this.thud(0.2, 0.62);
+      this.whistle(0.08, 0.2); this.whistle(0.42, 0.14);
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Scenario helpers: bursts, loose-ball trajectories, camera keyframes
+  // ---------------------------------------------------------------------------
+  const TURF_COLORS = ['#2B7A50', '#1B5D3C', '#3A8E5F', '#A8CF9C', '#DCD7C8'];
+  const CHALK_COLORS = ['#F5F2E8', '#F5F2E8', '#E5E0D2', '#CFC9B8', '#7FC493', '#2C7E52'];
+
+  function localToWorld(body, facing, lx, ly) {
+    const c = Math.cos(facing), s = Math.sin(facing);
+    return { x: body.x + lx * c - ly * s, y: body.y + lx * s + ly * c };
+  }
+
+  function makeBurst(seed, count, x, y, opts = {}) {
+    const rnd = seeded(seed);
+    const speed = opts.speed ?? 2.8, up = opts.up ?? 2.0, life = opts.life ?? 0.5;
+    const colors = opts.colors ?? TURF_COLORS;
+    const biasX = opts.biasX ?? 0, biasY = opts.biasY ?? 0;
+    const arr = [];
+    for (let i = 0; i < count; i++) {
+      const a = rnd() * TAU, sp = speed * (0.2 + rnd() * 0.95);
+      arr.push({
+        vx: Math.cos(a) * sp + biasX, vy: Math.sin(a) * sp + biasY,
+        vz: up * (0.35 + rnd() * 0.9), z0: 0.04 + rnd() * 0.08,
+        life: life * (0.55 + rnd() * 0.65), size: (opts.size ?? 0.045) * (0.6 + rnd() * 0.9),
+        color: colors[Math.floor(rnd() * colors.length)]
+      });
+    }
+    return arr;
+  }
+
+  function burstAt(burst, age, ox, oy, gravity = 8.5) {
+    if (!burst || age < 0) return [];
+    const out = [];
+    for (const p of burst) {
+      if (age >= p.life) continue;
+      const z = Math.max(0, p.z0 + p.vz * age - 0.5 * gravity * age * age);
+      const a = clamp(1 - age / p.life);
+      out.push({ x: ox + p.vx * age, y: oy + p.vy * age, z, size: p.size, color: p.color, alpha: a * a });
+    }
+    return out;
+  }
+
+  // Precompute a small physics trajectory for a loose football (bounces included).
+  function buildLooseBall(t0, start, vel, maxT = 3.5) {
+    const pts = [];
+    let x = start.x, y = start.y, z = start.z ?? 0.55, vx = vel.x, vy = vel.y, vz = vel.z, rot = start.rot ?? 0.4;
+    const r = LOOSE_R, g = 9.6, rest = 0.44;
+    const steps = Math.ceil(maxT / LOOSE_DT) + 2;
+    for (let i = 0; i < steps; i++) {
+      pts.push({ x, y, z, rot });
+      x += vx * LOOSE_DT; y += vy * LOOSE_DT; z += vz * LOOSE_DT; vz -= g * LOOSE_DT;
+      rot += (Math.abs(vx) + Math.abs(vy) + 0.5) * 3.0 * LOOSE_DT;
+      if (z < r) {
+        z = r;
+        if (vz < -0.55) { vz = -vz * rest; vx *= 0.78; vy *= 0.78; }
+        else vz = 0;
+      }
+      if (z <= r + 0.002) {
+        const fr = Math.exp(-2.1 * LOOSE_DT);
+        vx *= fr; vy *= fr;
+        if (Math.abs(vx) < 0.04) vx = 0;
+        if (Math.abs(vy) < 0.04) vy = 0;
+      }
+    }
+    return pts;
+  }
+
+  function sampleLoose(traj, t0, t) {
+    const idx = clamp(Math.floor((t - t0) / LOOSE_DT), 0, traj.length - 1);
+    return traj[idx];
+  }
+
+  function firstLanding(traj, t0) {
+    for (let i = 2; i < traj.length; i++) {
+      if (traj[i].z <= LOOSE_R + 0.0005 && traj[i - 1].z > LOOSE_R + 0.0005 && traj[i - 1].z > traj[i].z - 1) {
+        return { t: t0 + i * LOOSE_DT, x: traj[i].x, y: traj[i].y };
+      }
+    }
+    return null;
+  }
+
+  function sampleCameraKeys(t, keys) {
+    if (t <= keys[0].at) return { x: keys[0].x, y: keys[0].y, zoom: keys[0].zoom };
+    for (let i = 1; i < keys.length; i++) {
+      if (t <= keys[i].at) {
+        const a = keys[i - 1], b = keys[i];
+        const k = smooth(invLerp(a.at, b.at, t));
+        return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), zoom: lerp(a.zoom, b.zoom, k) };
+      }
+    }
+    const last = keys[keys.length - 1];
+    return { x: last.x, y: last.y, zoom: last.zoom };
+  }
+
+  function windowAround(keyTime, duration, length = 1.8) {
+    const win = clamp(length, 1.5, 2.0);
+    const maxStart = Math.max(0, duration - win);
+    let start = clamp(keyTime - win * 0.54, 0, maxStart);
+    return [start, Math.min(duration, start + win)];
+  }
+
+  const SCENARIOS = {};
+
+  // ===========================================================================
+  // SCENARIO 1 — SIDELINE / END-ZONE CATCH
+  // A receiver taps both toes near the white sideline at the back of the end zone.
+  // Boundary evidence is the rear-most point (heel) of the trailing shoe.
+  // ===========================================================================
+  SCENARIOS.sidelineCatch = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const isCatch = def.correctVerdict === 0;
+      const margin = def.params?.margin ?? 0.12;
+      const seed = def.params?.seed ?? 7;
+      const catchT = key - 0.105 * dur;
+      const foot1T = key - 0.045 * dur;
+      const rel = 0.09 * dur;
+
+      // QB drop-back and release point
+      const qbBody = (t) => {
+        const u = easeInOut(clamp(t / (rel + 0.28)));
+        return { x: lerp(95.8, 95.15, u), y: lerp(45.0, 45.35, u) };
+      };
+      const qbFacing = 0.02;
+      const qbHand = (t) => localToWorld(qbBody(t), qbFacing, 0.58, 0.13);
+      const relPos = qbHand(rel);
+
+      // Receiver route, catch body and boundary tap bodies.
+      const Rstart = { x: 102.9, y: 45.55 };
+      const Rcatch = { x: 106.95, y: 51.2 };
+      const Rtap = { x: 107.05, y: 52.28 };
+      const RrouteFace = 0.94;
+      const RcatchFace = 0.94;
+      const RtapFace = -2.25;
+      const catchLocal = { x: 0.63, y: 0.14 };
+      const T = localToWorld(Rcatch, RcatchFace, catchLocal.x, catchLocal.y);
+
+      const footAngA = -1.95, footAngB = -2.25;
+      // The white line (half-width 0.12 yd) is out of bounds. A tight catch has the
+      // trailing heel 0.06 yd inside its inner edge; a tight incompletion has the
+      // heel 0.14 yd onto the white stripe. Obvious plays leave a wide gap.
+      const lineInner = FIELD.sidelineY - 0.12;
+      const rearB = def.isObvious
+        ? lineInner + (isCatch ? -margin : margin)
+        : lineInner + (isCatch ? -0.06 : 0.14);
+      const footB = { x: 107.34, y: rearB + Math.sin(footAngB) * SHOE_LEN / 2, angle: footAngB };
+      const rearA = FIELD.sidelineY - 0.5;
+      const footA = { x: 106.42, y: rearA + Math.sin(footAngA) * SHOE_LEN / 2, angle: footAngA };
+
+      const recvBody = (t) => {
+        if (t <= catchT) {
+          const u = clamp(t / catchT);
+          const e = u * 0.55 + smooth(u) * 0.45;
+          return { x: lerp(Rstart.x, Rcatch.x, e), y: lerp(Rstart.y, Rcatch.y, e), facing: RrouteFace + 0.05 * Math.sin(u * Math.PI) };
+        }
+        const u = easeInOut(clamp((t - catchT) / (key - catchT)));
+        return {
+          x: lerp(Rcatch.x, Rtap.x, u), y: lerp(Rcatch.y, Rtap.y, u),
+          facing: lerpAngle(RcatchFace, RtapFace, smooth(clamp((t - catchT + 0.08) / (key - catchT + 0.08))))
+        };
+      };
+      const jumpStart = catchT - 0.38, jumpEnd = foot1T + 0.02;
+      const recvHop = (t) => {
+        if (t <= jumpStart || t >= jumpEnd) return 0;
+        return 0.52 * Math.sin(Math.PI * clamp((t - jumpStart) / (jumpEnd - jumpStart)));
+      };
+
+      // Trailing defender
+      const Dstart = { x: 101.9, y: 44.8 };
+      const Dkey = { x: 105.45, y: 49.72 };
+      const defBody = (t) => {
+        const u = easeOutCubic(clamp(t / (key * 1.04)));
+        return { x: lerp(Dstart.x, Dkey.x, u), y: lerp(Dstart.y, Dkey.y, u), facing: lerp(0.95, 1.02, u) };
+      };
+      const defHop = (t) => 0.2 * Math.sin(Math.PI * clamp((t - (catchT - 0.3)) / 0.46)) * (t > catchT - 0.3 && t < catchT + 0.16 ? 1 : 0);
+
+      const chalk = makeBurst(seed * 5 + 3, 12, footB.x, footB.y - 0.08, {
+        speed: 1.5, up: 1.15, life: 0.42, size: 0.04, colors: CHALK_COLORS, biasX: 0.5, biasY: 0.9
+      });
+
+      const hitTimes = [catchT, key];
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+
+      const cameraKeys = [
+        { at: 0, x: 97.3, y: 47.2, zoom: 1.07 },
+        { at: dur * 0.42, x: 101.5, y: 49.15, zoom: 1.18 },
+        { at: catchT, x: 104.55, y: 50.4, zoom: 1.38 },
+        { at: dur, x: 105.55, y: 51.1, zoom: 1.47 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const rb = recvBody(t), hop = recvHop(t);
+        const recvFacing = rb.facing;
+        const holding = t >= catchT;
+        const hasFeet = t >= foot1T;
+        const recv = {
+          id: 'wr', number: '88', team: 'home', x: rb.x, y: rb.y, facing: recvFacing, hop,
+          stride: t * 13.2 + 0.9, armPose: holding ? 'carry' : 'reach', reachBall: true, feet: null
+        };
+        if (hasFeet) recv.feet = [footA, footB];
+
+        const db = defBody(t), dhop = defHop(t);
+        const defender = {
+          id: 'db', number: '24', team: 'away', x: db.x, y: db.y, facing: db.facing, hop: dhop,
+          stride: t * 12.6 + 2.2, armPose: t > catchT - 0.26 ? 'reach' : 'run',
+          reachBall: t > catchT - 0.26, feet: null
+        };
+
+        const qbp = qbBody(t);
+        const qb = {
+          id: 'qb', number: '12', team: 'home', x: qbp.x, y: qbp.y, facing: qbFacing, hop: 0,
+          stride: t * 7 + 0.4, armPose: t < rel + 0.1 ? 'reach' : 'run', reachBall: t < rel + 0.1, feet: null
+        };
+
+        // Ball
+        let ball;
+        if (t < rel) {
+          const h = qbHand(t);
+          ball = { x: h.x, y: h.y, z: 0.55, rot: 0.15 };
+        } else if (t < catchT) {
+          const s = clamp((t - rel) / (catchT - rel));
+          ball = {
+            x: lerp(relPos.x, T.x, s), y: lerp(relPos.y, T.y, s),
+            z: lerp(0.55, 0.68, s) + 4 * 2.5 * s * (1 - s),
+            rot: 0.9 + s * 8.0
+          };
+        } else {
+          const hp = localToWorld({ x: rb.x, y: rb.y }, recvFacing, catchLocal.x, catchLocal.y);
+          ball = {
+            x: hp.x, y: hp.y, z: 0.58 + hop * 0.55,
+            rot: lerpAngle(8.9, 0.45, easeInOut(clamp((t - catchT) / 0.18)))
+          };
+        }
+
+        const particles = burstAt(chalk, t - key, footB.x, footB.y - 0.08);
+        return { players: [qb, recv, defender], ball, particles, marks: [] };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes,
+        cameras: [
+          { name: 'WIDE', x: 105.35, y: 50.15, zoom: 1.52 },
+          { name: 'TOE-TAP', x: 107.0, y: 51.75, zoom: 2.82 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 2 — GOAL-LINE REACH
+  // The runner extends the ball toward the pylon plane at the goal line while
+  // the knee comes down. Correct call depends on the ball nose vs. x = 100.
+  // ===========================================================================
+  SCENARIOS.goalLineReach = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const isTD = def.correctVerdict === 0;
+      const margin = def.params?.margin ?? (def.isObvious ? 0.44 : 0.15);
+      const seed = def.params?.seed ?? 13;
+      const Pknee = { x: 98.9, y: 51.22 };
+      const PballY = 51.58;
+      const noseKnee = FIELD.goalX + (isTD ? margin : -margin);
+      const startNose = 97.05;
+      const startBody = { x: 96.0, y: 49.3 };
+      const drift = isTD ? 0.12 : 0.05;
+
+      const runU = (t) => clamp(t / key);
+      const runE = (t) => { const u = runU(t); return u * 0.72 + smooth(u) * 0.28; };
+      const carrierBody = (t) => {
+        if (t <= key) {
+          const e = runE(t);
+          return {
+            x: lerp(startBody.x, Pknee.x, e), y: lerp(startBody.y, Pknee.y, e),
+            facing: lerp(0.74, 0.32, smooth(clamp(t / (key * 0.88))))
+          };
+        }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: Pknee.x + 0.05 * u, y: Pknee.y + 0.02 * u, facing: lerp(0.32, 0.43, u) };
+      };
+      const ballAt = (t) => {
+        let nose;
+        if (t <= key) nose = lerp(startNose, noseKnee, runE(t));
+        else nose = noseKnee + drift * easeOutCubic(clamp((t - key) / (dur - key)));
+        return {
+          x: nose - BALL_RX,
+          y: t <= key ? lerp(49.95, PballY, runE(t)) : PballY + 0.03 * easeOutCubic(clamp((t - key) / (dur - key))),
+          z: 0.58, rot: 0
+        };
+      };
+
+      const feetDown = [
+        { x: Pknee.x - 0.54, y: Pknee.y - 0.08, angle: 0.2 },
+        { x: Pknee.x - 0.68, y: Pknee.y + 0.28, angle: 0.62 }
+      ];
+      const grass = makeBurst(seed * 3 + 5, 15, Pknee.x + 0.02, Pknee.y + 0.2, {
+        speed: 2.5, up: 1.8, life: 0.48, biasX: 0.8, biasY: 0.4, colors: TURF_COLORS.concat(['#E8E3D4'])
+      });
+
+      const lbStart = { x: 95.05, y: 48.55 }, lbKey = { x: 97.72, y: 50.72 };
+      const safetyStart = { x: 94.55, y: 47.4 }, safetyKey = { x: 96.75, y: 49.15 };
+      const hitTimes = [key];
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 96.65, y: 48.95, zoom: 1.17 },
+        { at: dur * 0.45, x: 98.35, y: 50.25, zoom: 1.32 },
+        { at: key, x: 99.12, y: 51.15, zoom: 1.54 },
+        { at: dur, x: 99.28, y: 51.24, zoom: 1.6 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const cb = carrierBody(t), ball = ballAt(t);
+        const down = t >= key;
+        const carrier = {
+          id: 'rb', number: '21', team: 'home', x: cb.x, y: cb.y, facing: cb.facing, hop: 0,
+          stride: t * 13.8 + 0.3, armPose: 'reach', reachBall: true,
+          feet: down ? feetDown : null, kneeDown: down
+        };
+
+        const lu = easeOutCubic(clamp(t / (key * 1.03)));
+        const lb = { x: lerp(lbStart.x, lbKey.x, lu), y: lerp(lbStart.y, lbKey.y, lu) };
+        const lbFacing = Math.atan2(ball.y - lb.y, ball.x - lb.x);
+        const lbHop = 0.16 * Math.sin(Math.PI * clamp((t - (key - 0.28)) / 0.46)) * (t > key - 0.28 && t < key + 0.18 ? 1 : 0);
+        const defender = {
+          id: 'lb', number: '56', team: 'away', x: lb.x, y: lb.y, facing: lbFacing, hop: lbHop,
+          stride: t * 13.2 + 2.0, armPose: t > key - 0.36 ? 'reach' : 'run', reachBall: t > key - 0.36, feet: null
+        };
+
+        const su = easeInOut(clamp(t / dur));
+        const safe = { x: lerp(safetyStart.x, safetyKey.x, su), y: lerp(safetyStart.y, safetyKey.y, su) };
+        const safety = {
+          id: 's', number: '31', team: 'away', x: safe.x, y: safe.y,
+          facing: Math.atan2(ball.y - safe.y, ball.x - safe.x), hop: 0,
+          stride: t * 12.8 + 3.4, armPose: 'run', reachBall: false, feet: null
+        };
+
+        const particles = burstAt(grass, t - key, Pknee.x + 0.02, Pknee.y + 0.2);
+        const marks = [];
+        if (t >= key) {
+          marks.push({ x: Pknee.x + 0.02, y: Pknee.y + 0.33, rx: 0.5, ry: 0.3, rot: 0.42, strength: 1 });
+          marks.push({ x: Pknee.x - 0.42, y: Pknee.y + 0.2, rx: 0.21, ry: 0.36, rot: 0.1, strength: 0.8 });
+        }
+        return { players: [safety, defender, carrier], ball, particles, marks };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes,
+        cameras: [
+          { name: 'WIDE', x: 98.55, y: 49.85, zoom: 1.6 },
+          { name: 'PYLON', x: 100.0, y: 51.72, zoom: 2.95 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 3 — FUMBLE vs DOWN BY CONTACT
+  // The defender punches at the ball. A negative jarOffset puts the fumble
+  // before the knee touches turf; a positive one puts the knee down first.
+  // ===========================================================================
+  SCENARIOS.fumble = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const isFumble = def.correctVerdict === 0;
+      const jarOffset = def.params?.jarOffset ?? (isFumble ? -0.16 : 0.62);
+      const jarTime = clamp(key + jarOffset, 0.3, dur - 0.06);
+      const seed = def.params?.seed ?? 17;
+      const K = { x: 98.05, y: 50.05 };
+      const start = { x: 94.35, y: 48.15 };
+      const runFace = Math.atan2(K.y - start.y, K.x - start.x);
+      const ballLocal = { x: 0.64, y: 0.18 };
+
+      const carrierBody = (t) => {
+        if (t <= key) {
+          const u = clamp(t / key);
+          const e = u * 0.7 + smooth(u) * 0.3;
+          return { x: lerp(start.x, K.x, e), y: lerp(start.y, K.y, e), facing: runFace + 0.07 * Math.sin(u * Math.PI) };
+        }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: K.x + 0.08 * u, y: K.y + 0.03 * u, facing: lerp(runFace, runFace + 0.52, u) };
+      };
+      const carrierBallAt = (t) => {
+        const body = carrierBody(t);
+        const p = localToWorld(body, body.facing, ballLocal.x, ballLocal.y);
+        return { x: p.x, y: p.y, z: 0.56, rot: body.facing - 0.25 };
+      };
+
+      const ballAtJar = carrierBallAt(jarTime);
+      const looseStart = { x: ballAtJar.x, y: ballAtJar.y, z: 0.56, rot: ballAtJar.rot };
+      const looseVel = { x: 4.6, y: -2.1, z: 2.55 };
+      const traj = buildLooseBall(jarTime, looseStart, looseVel, dur - jarTime + 0.2);
+      const landing = firstLanding(traj, jarTime);
+
+      const kneeGrass = makeBurst(seed * 7 + 1, 15, K.x, K.y + 0.16, {
+        speed: 2.5, up: 1.7, life: 0.48, biasX: 0.9, biasY: 0.5, colors: TURF_COLORS.concat(['#E8E3D4', '#E8E3D4'])
+      });
+      const landBurst = landing ? makeBurst(seed * 7 + 2, 8, landing.x, landing.y, {
+        speed: 1.7, up: 1.25, life: 0.4, colors: TURF_COLORS, biasX: 0.6, biasY: -0.2
+      }) : [];
+
+      const dStart = { x: 93.45, y: 47.35 };
+      const dAtJar = { x: ballAtJar.x - 1.05, y: ballAtJar.y - 0.32 };
+      const settle = sampleLoose(traj, jarTime, Math.min(dur, jarTime + 0.5));
+      const pounce = { x: settle.x - 0.56, y: settle.y + 0.26 };
+
+      const feetDownBase = [
+        { x: K.x - 0.42, y: K.y - 0.02, angle: 0.12 },
+        { x: K.x - 0.56, y: K.y + 0.3, angle: 0.5 }
+      ];
+
+      const mikeStart = { x: 92.9, y: 50.6 }, mikeEnd = { x: 96.25, y: 51.15 };
+      const hitTimes = [key, jarTime];
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 95.25, y: 48.4, zoom: 1.17 },
+        { at: dur * 0.44, x: 96.85, y: 49.4, zoom: 1.3 },
+        { at: key, x: 98.15, y: 50.1, zoom: 1.5 },
+        { at: dur, x: 98.28, y: 50.2, zoom: 1.54 }
+      ];
+
+      function ballAt(t) {
+        if (t < jarTime) return carrierBallAt(t);
+        const s = sampleLoose(traj, jarTime, t);
+        return { x: s.x, y: s.y, z: s.z, rot: s.rot };
+      }
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const ball = ballAt(t);
+        const cb = carrierBody(t);
+        const down = t >= key;
+        const jarred = t >= jarTime;
+        const slide = down ? 0.08 * easeOutCubic(clamp((t - key) / (dur - key))) : 0;
+        const carrier = {
+          id: 'rb', number: '22', team: 'home', x: cb.x, y: cb.y, facing: cb.facing, hop: 0,
+          stride: down ? 0 : t * 13.6 + 0.8,
+          armPose: jarred ? 'brace' : 'carry', reachBall: !jarred,
+          feet: down ? feetDownBase.map(f => ({ x: f.x + slide * 0.6, y: f.y, angle: f.angle })) : null,
+          kneeDown: down
+        };
+
+        let dp;
+        if (t <= jarTime) {
+          const u = clamp(t / jarTime);
+          const e = u * 0.68 + smooth(u) * 0.32;
+          dp = { x: lerp(dStart.x, dAtJar.x, e), y: lerp(dStart.y, dAtJar.y, e) };
+        } else {
+          const e = easeOutCubic(clamp((t - jarTime) / 0.5));
+          dp = { x: lerp(dAtJar.x, pounce.x, e), y: lerp(dAtJar.y, pounce.y, e) };
+        }
+        const dFacing = Math.atan2(ball.y - dp.y, ball.x - dp.x);
+        const dHop = 0.24 * Math.sin(Math.PI * clamp((t - (jarTime - 0.36)) / 0.44)) * (t > jarTime - 0.36 && t < jarTime + 0.08 ? 1 : 0);
+        const edge = {
+          id: 'edge', number: '55', team: 'away', x: dp.x, y: dp.y, facing: dFacing, hop: dHop,
+          stride: t * 14 + 2.0, armPose: t > jarTime - 0.42 ? 'reach' : 'run', reachBall: t > jarTime - 0.42, feet: null
+        };
+
+        const mu = clamp(t / dur);
+        const mp = { x: lerp(mikeStart.x, mikeEnd.x, smooth(mu)), y: lerp(mikeStart.y, mikeEnd.y, smooth(mu)) };
+        const mike = {
+          id: 'mike', number: '56', team: 'away', x: mp.x, y: mp.y,
+          facing: Math.atan2(ball.y - mp.y, ball.x - mp.x), hop: 0,
+          stride: t * 13.1 + 3.2, armPose: 'run', reachBall: false, feet: null
+        };
+
+        const particles = [].concat(
+          burstAt(kneeGrass, t - key, K.x, K.y + 0.16),
+          landing ? burstAt(landBurst, t - landing.t, landing.x, landing.y) : []
+        );
+        const marks = [];
+        if (down) {
+          marks.push({ x: K.x + 0.03, y: K.y + 0.32, rx: 0.46, ry: 0.28, rot: 0.45, strength: 1 });
+          marks.push({ x: K.x - 0.42, y: K.y + 0.34, rx: 0.2, ry: 0.34, rot: 0.2, strength: 0.8 });
+        }
+        return { players: [mike, edge, carrier], ball, particles, marks };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes,
+        cameras: [
+          { name: 'WIDE', x: 97.35, y: 49.6, zoom: 1.65 },
+          { name: 'LOW TURF', x: 98.9, y: 50.22, zoom: 2.95 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 4 — CONTESTED INTERCEPTION
+  // pick : defender dives and cradles the ball just above the turf (borderline)
+  // catch: receiver wins the ball cleanly; defender arrives late (obvious)
+  // ===========================================================================
+  SCENARIOS.interception = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'pick' : 'catch');
+      const seed = def.params?.seed ?? 19;
+      const rel = 0.09 * dur;
+      // Contact happens slightly before the replay marker. At keyTime the ball is
+      // already secured, so the marker frame clearly shows who owns it.
+      const arrive = key - 0.12;
+
+      const Rarr = { x: 100.68, y: 50.94 }, RarrFace = 2.72;
+      const Rheld = { x: 0.60, y: 0.12 };
+      const T = localToWorld(Rarr, RarrFace, Rheld.x, Rheld.y);
+      const DarrFace = 0.60, Dheld = { x: 0.62, y: 0.05 };
+      const dOff = localToWorld({ x: 0, y: 0 }, DarrFace, Dheld.x, Dheld.y);
+      const Darr = { x: T.x - dOff.x, y: T.y - dOff.y };
+
+      // QB throw
+      const qbFacing = 0.95;
+      const qbBody = (t) => {
+        const u = easeInOut(clamp(t / (rel + 0.28)));
+        return { x: lerp(95.8, 95.35, u), y: lerp(45.1, 45.25, u) };
+      };
+      const qbHand = (t) => localToWorld(qbBody(t), qbFacing, 0.58, 0.13);
+      const relPos = qbHand(rel);
+
+      // Receiver route and aftermath
+      const Rstart = { x: 102.75, y: 46.9 };
+      const RrouteFace = Math.atan2(Rarr.y - Rstart.y, Rarr.x - Rstart.x);
+      const RpostPick = { x: 100.95, y: 51.55 };
+      const RpostCatch = { x: 101.65, y: 50.15 };
+
+      // Defender routes
+      const DstartPick = { x: 97.95, y: 47.35 };
+      const DrouteFace = Math.atan2(Darr.y - DstartPick.y, Darr.x - DstartPick.x);
+      const DpostPick = { x: 99.25, y: 50.7 };
+      const DstartLate = def.params?.dStartLate || { x: 96.7, y: 45.8 };
+      const Dlate = def.params?.dLate || { x: 99.55, y: 51.15 };
+      const lateReach = def.params?.lateReach ?? 0.28;
+
+      const turfPop = makeBurst(seed * 5 + 9, 10, T.x - 0.08, T.y + 0.38, {
+        speed: 1.8, up: 1.35, life: 0.4, colors: TURF_COLORS.concat(['#E8E3D4']), biasX: -0.3, biasY: 0.6
+      });
+
+      const hitTimes = [arrive];
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 96.3, y: 46.6, zoom: 1.15 },
+        { at: dur * 0.4, x: 98.2, y: 48.5, zoom: 1.28 },
+        { at: key, x: 99.7, y: 50.3, zoom: 1.48 },
+        { at: dur, x: 100.15, y: 50.75, zoom: 1.56 }
+      ];
+
+      function recvAt(t) {
+        if (t <= arrive) {
+          const u = clamp(t / arrive);
+          const e = u * 0.7 + smooth(u) * 0.3;
+          return {
+            x: lerp(Rstart.x, Rarr.x, e), y: lerp(Rstart.y, Rarr.y, e),
+            facing: lerpAngle(RrouteFace, RarrFace, smooth(clamp((u - 0.62) / 0.38)))
+          };
+        }
+        const u = clamp((t - arrive) / (dur - arrive));
+        if (mode === 'pick') {
+          const e = easeOutCubic(u);
+          return { x: lerp(Rarr.x, RpostPick.x, e), y: lerp(Rarr.y, RpostPick.y, e), facing: lerpAngle(RarrFace, 2.5, e) };
+        }
+        const e = easeInOut(u);
+        return { x: lerp(Rarr.x, RpostCatch.x, e), y: lerp(Rarr.y, RpostCatch.y, e), facing: lerpAngle(RarrFace, -0.55, e) };
+      }
+
+      function defAt(t) {
+        if (mode === 'pick') {
+          if (t <= arrive) {
+            const u = clamp(t / arrive);
+            const e = Math.pow(u, 1.55);
+            return {
+              x: lerp(DstartPick.x, Darr.x, e), y: lerp(DstartPick.y, Darr.y, e),
+              facing: lerpAngle(DrouteFace, DarrFace, smooth(clamp((u - 0.55) / 0.45)))
+            };
+          }
+          const e = easeOutCubic(clamp((t - arrive) / (dur - arrive)));
+          return { x: lerp(Darr.x, DpostPick.x, e), y: lerp(Darr.y, DpostPick.y, e), facing: lerpAngle(DarrFace, 0.25, e) };
+        }
+        const u = clamp(t / dur);
+        const e = u * 0.8 + smooth(u) * 0.2;
+        const p = { x: lerp(DstartLate.x, Dlate.x, e), y: lerp(DstartLate.y, Dlate.y, e) };
+        return { ...p, facing: Math.atan2(T.y - p.y, T.x - p.x) };
+      }
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const rb = recvAt(t), db = defAt(t), qbp = qbBody(t);
+        const rHop = 0.2 * Math.sin(Math.PI * clamp((t - (arrive - 0.3)) / 0.42)) * (t > arrive - 0.3 && t < arrive + 0.12 ? 1 : 0);
+        const after = t >= arrive;
+
+        const receiver = {
+          id: 'wr', number: '81', team: 'home', x: rb.x, y: rb.y, facing: rb.facing, hop: rHop,
+          stride: t * 12.9 + 0.8,
+          armPose: after ? (mode === 'pick' ? 'down' : 'carry') : 'reach',
+          reachBall: after ? mode !== 'pick' : true, feet: null
+        };
+        let defender;
+        if (mode === 'pick') {
+          const dHop = 0.25 * Math.sin(Math.PI * clamp((t - (arrive - 0.36)) / 0.46)) * (t > arrive - 0.36 && t < arrive + 0.1 ? 1 : 0);
+          defender = {
+            id: 'db', number: '23', team: 'away', x: db.x, y: db.y, facing: db.facing, hop: dHop,
+            stride: t * 13.7 + 1.7, armPose: after ? 'carry' : 'reach', reachBall: true, feet: null
+          };
+        } else {
+          const dHop = 0.16 * Math.sin(Math.PI * clamp((t - (arrive + 0.14)) / 0.5)) * (t > arrive + 0.14 && t < arrive + 0.64 ? 1 : 0);
+          defender = {
+            id: 'db', number: '23', team: 'away', x: db.x, y: db.y, facing: db.facing, hop: dHop,
+            stride: t * 13.1 + 2.6, armPose: t > arrive + lateReach ? 'reach' : 'run', reachBall: t > arrive + lateReach, feet: null
+          };
+        }
+        const qb = {
+          id: 'qb', number: '7', team: 'home', x: qbp.x, y: qbp.y, facing: qbFacing, hop: 0,
+          stride: t * 7 + 0.4, armPose: t < rel + 0.1 ? 'reach' : 'run', reachBall: t < rel + 0.1, feet: null
+        };
+
+        let ball;
+        const flightEndRot = 0.95 + 8.5;
+        if (t < rel) {
+          const h = qbHand(t);
+          ball = { x: h.x, y: h.y, z: 0.55, rot: 0.2 };
+        } else if (t < arrive) {
+          const s = clamp((t - rel) / (arrive - rel));
+          ball = {
+            x: lerp(relPos.x, T.x, s), y: lerp(relPos.y, T.y, s),
+            z: lerp(0.55, 0.48, s) + 4 * 2.35 * s * (1 - s),
+            rot: 0.95 + s * 8.5
+          };
+        } else if (mode === 'pick') {
+          const hp = localToWorld(db, db.facing, Dheld.x, Dheld.y);
+          ball = {
+            x: hp.x, y: hp.y, z: lerp(0.48, 0.64, easeOutCubic(clamp((t - arrive) / 0.22))),
+            rot: lerpAngle(flightEndRot, db.facing - 0.22, easeInOut(clamp((t - arrive) / 0.2)))
+          };
+        } else {
+          const hp = localToWorld(rb, rb.facing, Rheld.x, Rheld.y);
+          ball = {
+            x: hp.x, y: hp.y, z: lerp(0.48, 0.62, easeOutCubic(clamp((t - arrive) / 0.22))),
+            rot: lerpAngle(flightEndRot, rb.facing - 0.22, easeInOut(clamp((t - arrive) / 0.2)))
+          };
+        }
+
+        const particles = mode === 'pick' ? burstAt(turfPop, t - (arrive + 0.08), T.x - 0.08, T.y + 0.38) : [];
+        const marks = [];
+        if (mode === 'pick' && t > arrive + 0.05) {
+          marks.push({ x: T.x - 0.04, y: T.y + 0.43, rx: 0.42, ry: 0.22, rot: 0.2, strength: 0.9 });
+        }
+        return { players: [qb, receiver, defender], ball, particles, marks };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes,
+        cameras: [
+          { name: 'WIDE', x: 99.45, y: 49.6, zoom: 1.66 },
+          { name: 'SCOOP', x: 100.15, y: 51.0, zoom: 2.9 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 5 — PASS INTERFERENCE (DPI)
+  // legal : CB turns for the ball, hands inside the frame, ball arriving
+  // early : CB grabs the WR's hip a beat before the ball arrives
+  // obvious: CB runs through the WR with his back to a badly underthrown ball
+  // ===========================================================================
+  SCENARIOS.passInterference = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'early' : 'legal');
+      const seed = def.params?.seed ?? 101;
+      const rel = 0.36;
+      const gap = mode === 'legal' ? 0.03 : mode === 'early' ? 0.30 : 0.62;
+      const arrive = key + gap;
+      const T = { x: 106.2, y: 47.05 };
+      const RcatchFace = -2.25;
+      const rc = localToWorld({ x: 0, y: 0 }, RcatchFace, 0.66, 0.12);
+      const Rcatch = { x: T.x - rc.x, y: T.y - rc.y };
+      const Rcontact = mode === 'legal' ? Rcatch : { x: 105.35, y: 46.82 };
+      const Rstart = { x: 101.55, y: 43.45 };
+      const routeFace = Math.atan2(Rcontact.y - Rstart.y, Rcontact.x - Rstart.x);
+      const cbStart = mode === 'legal' ? { x: 101.15, y: 42.9 } : { x: 100.95, y: 42.55 };
+      const cbKey = mode === 'legal' ? { x: 105.12, y: 46.28 } : mode === 'early' ? { x: 104.95, y: 46.62 } : { x: 104.68, y: 46.48 };
+
+      const qbFace = Math.atan2(T.y - 45.75, T.x - 94.0);
+      const qbBody = (t) => { const u = easeInOut(clamp(t / 0.75)); return { x: lerp(94.25, 93.82, u), y: lerp(45.5, 45.98, u) }; };
+      const qbHand = (t) => localToWorld(qbBody(t), qbFace, 0.58, 0.13);
+      const relPos = qbHand(rel);
+
+      const dropTraj = mode !== 'legal'
+        ? buildLooseBall(arrive, { x: T.x, y: T.y, z: 0.55, rot: 0.4 }, { x: 3.1, y: 1.2, z: -1.6 }, dur - arrive + 0.4)
+        : null;
+      const fightPoint = { x: 105.84, y: 46.88 };
+      const dropBurst = mode !== 'legal' ? makeBurst(seed * 5 + 1, 8, T.x, T.y, { speed: 1.6, up: 1.2, life: 0.36, colors: TURF_COLORS.concat(['#E8E3D4']) }) : [];
+
+      function recvAt(t) {
+        if (mode === 'legal') {
+          const turnT = arrive - 0.42;
+          if (t < arrive - 0.06) {
+            const u = clamp(t / (arrive - 0.06));
+            const e = u * 0.62 + smooth(u) * 0.38;
+            const p = { x: lerp(Rstart.x, Rcatch.x, e), y: lerp(Rstart.y, Rcatch.y, e) };
+            const turn = smooth(clamp((t - turnT) / 0.38));
+            return { x: p.x, y: p.y, facing: lerpAngle(routeFace, RcatchFace, turn) };
+          }
+          const drift = easeOutCubic(clamp((t - arrive) / (dur - arrive)));
+          return { x: Rcatch.x + 0.20 * drift, y: Rcatch.y - 0.14 * drift, facing: RcatchFace };
+        }
+        if (t <= key) {
+          const u = clamp(t / key);
+          const e = u * 0.66 + smooth(u) * 0.34;
+          return { x: lerp(Rstart.x, Rcontact.x, e), y: lerp(Rstart.y, Rcontact.y, e), facing: lerpAngle(routeFace, routeFace - 0.26, smooth(clamp((u - 0.7) / 0.3))) };
+        }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        const kx = mode === 'obvious' ? 0.52 : 0.24, ky = mode === 'obvious' ? 0.24 : 0.12;
+        const stumble = Math.sin(u * Math.PI) * (mode === 'obvious' ? 0.10 : 0.04);
+        return { x: Rcontact.x + kx * u, y: Rcontact.y + ky * u + stumble, facing: routeFace - 0.26 + (mode === 'obvious' ? 0.7 : 0.35) * u };
+      }
+      function cbAt(t) {
+        if (t <= key) {
+          const u = clamp(t / key);
+          const e = mode === 'legal' ? (u * 0.7 + smooth(u) * 0.3) : Math.pow(u, 1.28);
+          return { x: lerp(cbStart.x, cbKey.x, e), y: lerp(cbStart.y, cbKey.y, e) };
+        }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        if (mode === 'legal') return { x: cbKey.x + 0.22 * u, y: cbKey.y + 0.12 * u };
+        if (mode === 'early') return { x: cbKey.x + 0.16 * u, y: cbKey.y + 0.10 * u };
+        return { x: cbKey.x + 0.34 * u, y: cbKey.y + 0.16 * u };
+      }
+
+      const hitTimes = mode === 'legal' ? [] : [key];
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 99.0, y: 44.5, zoom: 1.04 },
+        { at: dur * 0.45, x: 102.4, y: 45.6, zoom: 1.2 },
+        { at: key, x: 104.75, y: 46.55, zoom: 1.48 },
+        { at: dur, x: 105.3, y: 46.95, zoom: 1.54 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const rb = recvAt(t), cb = cbAt(t), qbp = qbBody(t);
+        const rHop = mode === 'legal' ? 0.16 * Math.sin(Math.PI * clamp((t - (arrive - 0.4)) / 0.46)) * (t > arrive - 0.4 && t < arrive + 0.06 ? 1 : 0) : 0;
+        const receiver = {
+          id: 'wr', number: '88', team: 'home', x: rb.x, y: rb.y, facing: rb.facing, hop: rHop,
+          stride: t * 13 + 0.8, armPose: mode === 'legal' ? (t > arrive - 0.36 ? 'reach' : 'run') : (t > key - 0.3 ? 'reach' : 'run'),
+          reachBall: mode === 'legal' && t > arrive - 0.36, feet: null
+        };
+        let handTarget, defender;
+        if (mode === 'legal') {
+          handTarget = { x: fightPoint.x, y: fightPoint.y + 0.035 * Math.sin(t * 8.5) };
+          defender = {
+            id: 'cb', number: '24', team: 'away', x: cb.x, y: cb.y, facing: Math.atan2(T.y - cb.y, T.x - cb.x),
+            hop: 0.14 * Math.sin(Math.PI * clamp((t - (key - 0.35)) / 0.5)) * (t > key - 0.35 && t < key + 0.15 ? 1 : 0),
+            stride: t * 12.6 + 2.1, armPose: 'reach', reachBall: false, handTarget, feet: null
+          };
+        } else {
+          handTarget = mode === 'obvious'
+            ? localToWorld(rb, rb.facing, 0.08, 0.02)
+            : localToWorld(rb, rb.facing, -0.18, 0.30);
+          defender = {
+            id: 'cb', number: '24', team: 'away', x: cb.x, y: cb.y, facing: Math.atan2(handTarget.y - cb.y, handTarget.x - cb.x),
+            hop: mode === 'obvious' ? 0.12 : 0.05, stride: t * 13 + 2.0, armPose: 'reach', reachBall: false, handTarget, feet: null
+          };
+        }
+        const qb = {
+          id: 'qb', number: '12', team: 'home', x: qbp.x, y: qbp.y, facing: qbFace, hop: 0,
+          stride: t * 7 + 0.4, armPose: 'reach', reachBall: t < rel + 0.1, feet: null
+        };
+
+        let ball;
+        if (t < rel) {
+          const h = qbHand(t);
+          ball = { x: h.x, y: h.y, z: 0.55, rot: 0.2 };
+        } else if (t < arrive) {
+          const s = clamp((t - rel) / (arrive - rel));
+          ball = {
+            x: lerp(relPos.x, T.x, s), y: lerp(relPos.y, T.y, s) + Math.sin(Math.PI * s) * 0.28,
+            z: lerp(0.55, 0.6, s) + 4 * 4.1 * s * (1 - s), rot: 0.4 + s * 10.5
+          };
+        } else if (mode === 'legal') {
+          const hp = localToWorld(rb, rb.facing, 0.66, 0.12);
+          ball = {
+            x: hp.x, y: hp.y, z: lerp(0.58, 0.50, easeOutCubic(clamp((t - arrive) / 0.16))),
+            rot: lerpAngle(10.9, rb.facing - 0.2, easeInOut(clamp((t - arrive) / 0.18)))
+          };
+        } else {
+          const s = sampleLoose(dropTraj, arrive, t);
+          ball = { x: s.x, y: s.y, z: s.z, rot: s.rot };
+        }
+
+        const fx = [];
+        if (t < arrive) {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 7.5);
+          fx.push({ type: 'ring', x: T.x, y: T.y, rx: 0.46 + 0.07 * pulse, ry: 0.31 + 0.05 * pulse, color: 'rgba(245,242,232,.62)', width: 0.045, alpha: 0.75 });
+          fx.push({ type: 'dot', x: T.x, y: T.y, r: 0.055, color: 'rgba(245,242,232,.75)', alpha: 0.8 });
+        }
+        if (mode === 'legal') {
+          if (t > key - 0.38) fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: 0.19, ry: 0.19, color: 'rgba(245,242,232,.72)', width: 0.04, alpha: clamp((t - (key - 0.38)) / 0.2) * 0.8 });
+        } else {
+          const aa = clamp((t - (key - 0.34)) / 0.16);
+          const col = mode === 'obvious' ? '#FF6A1A' : '#FFD23F';
+          fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: mode === 'obvious' ? 0.34 : 0.25, ry: mode === 'obvious' ? 0.28 : 0.22, rot: rb.facing, color: col, width: 0.06, alpha: 0.95 * aa });
+          const b = localToWorld(rb, rb.facing, -0.05, 0.08);
+          fx.push({ type: 'line', x1: handTarget.x, y1: handTarget.y, x2: b.x, y2: b.y, color: 'rgba(244,240,229,.85)', width: 0.045, alpha: 0.85 * aa });
+          if (mode === 'obvious') fx.push({ type: 'arrow', x1: cb.x, y1: cb.y, x2: lerp(cb.x, rb.x, 0.85), y2: lerp(cb.y, rb.y, 0.85), color: 'rgba(255,106,26,.78)', width: 0.055, alpha: 0.85 * aa, head: 0.2 });
+        }
+
+        const particles = mode !== 'legal' && t >= arrive ? burstAt(dropBurst, t - arrive, T.x, T.y) : [];
+        return { players: [qb, receiver, defender], ball, particles, marks: [], fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes,
+        flagSpot: { x: 105.3, y: 47.25 },
+        cameras: [
+          { name: 'WIDE', x: 104.25, y: 46.5, zoom: 1.6 },
+          { name: 'ALL-22', x: 104.9, y: 46.95, zoom: 2.55 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 6 — HOLDING / BLINDSIDE BLOCK
+  // legal : hands stay inside the defender's shoulder frame, then release
+  // hold  : hands hook the jersey outside the frame as the defender disengages
+  // ===========================================================================
+  SCENARIOS.holding = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'hold' : 'legal');
+      const seed = def.params?.seed ?? 131;
+      const handoffT = key - 1.05, engageT = key - 0.62, releaseT = key - 0.05;
+      const rbStart = { x: 92.6, y: 50.05 }, rbMid = { x: 93.85, y: 50.2 }, rbKey = { x: 96.55, y: 50.76 }, rbEnd = { x: 98.6, y: 51.02 };
+      const rbAt = (t) => {
+        if (t <= handoffT) { const u = clamp(t / handoffT); return { x: lerp(rbStart.x, rbMid.x, u), y: lerp(rbStart.y, rbMid.y, u), facing: 0.18 }; }
+        if (t <= key) { const u = clamp((t - handoffT) / (key - handoffT)); const e = u * 0.72 + smooth(u) * 0.28; return { x: lerp(rbMid.x, rbKey.x, e), y: lerp(rbMid.y, rbKey.y, e), facing: 0.26 }; }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: lerp(rbKey.x, rbEnd.x, u), y: lerp(rbKey.y, rbEnd.y, u), facing: 0.26 };
+      };
+      const qbStart = { x: 92.15, y: 48.95 }, qbMesh = { x: 93.25, y: 49.48 };
+      const qbAt = (t) => {
+        if (t <= handoffT) { const u = easeInOut(clamp(t / handoffT)); return { x: lerp(qbStart.x, qbMesh.x, u), y: lerp(qbStart.y, qbMesh.y, u), facing: 0.38 }; }
+        const u = easeInOut(clamp((t - handoffT) / (key - handoffT)));
+        return { x: lerp(qbMesh.x, 92.65, u), y: lerp(qbMesh.y, 48.95, u), facing: 0.25 };
+      };
+
+      const dStart = { x: 98.35, y: 49.1 };
+      const dKey = mode === 'obvious' ? { x: 97.18, y: 49.66 } : { x: 97.02, y: 49.62 };
+      const dFaceKey = mode === 'obvious' ? 1.05 : 1.32;
+      const handKey = mode === 'legal' ? { x: 96.55, y: 49.66 } : mode === 'obvious' ? { x: 96.42, y: 48.66 } : { x: 96.46, y: 48.95 };
+      const handEngage = mode === 'legal' ? { x: 96.78, y: 49.62 } : { x: 96.62, y: 49.45 };
+      const blockerKey = { x: handKey.x - 0.62, y: handKey.y - 0.05 };
+      const blockerStart = { x: 94.35, y: 49.2 };
+
+      const blockAt = (t) => {
+        if (t <= engageT) { const u = clamp(t / engageT); const e = u * 0.6 + smooth(u) * 0.4; const uu = easeOutCubic(clamp((t - (engageT - 0.12)) / 0.12)); return { x: lerp(blockerStart.x, blockerKey.x, e) - 0.05 * uu, y: lerp(blockerStart.y, blockerKey.y, e) }; }
+        return { x: blockerKey.x, y: blockerKey.y };
+      };
+      const handAt = (t) => {
+        if (t < engageT) return null;
+        const u = smooth(clamp((t - engageT) / (key - engageT)));
+        return { x: lerp(handEngage.x, handKey.x, u), y: lerp(handEngage.y, handKey.y, u) };
+      };
+      const defAt = (t) => {
+        if (t <= engageT) { const u = clamp(t / engageT); const e = u * 0.65 + smooth(u) * 0.35; return { x: lerp(dStart.x, dKey.x, e), y: lerp(dStart.y, dKey.y, e) }; }
+        const u = smooth(clamp((t - engageT) / (key - engageT)));
+        const dis = mode === 'obvious' ? 1.15 : 1;
+        return { x: dKey.x + 0.06 * u * dis, y: dKey.y + 0.05 * u * dis };
+      };
+      const defFace = (t) => {
+        const base = Math.PI - 0.05;
+        if (mode === 'legal') return lerpAngle(base, 1.2, smooth(clamp((t - releaseT) / 0.16)));
+        return lerpAngle(base, dFaceKey, smooth(clamp((t - engageT) / (key - engageT))));
+      };
+
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 93.7, y: 49.15, zoom: 1.12 },
+        { at: dur * 0.45, x: 95.25, y: 49.7, zoom: 1.32 },
+        { at: key, x: 96.1, y: 50.0, zoom: 1.55 },
+        { at: dur, x: 97.2, y: 50.2, zoom: 1.62 }
+      ];
+      const scuff = makeBurst(seed * 3 + 2, 10, rbKey.x, rbKey.y + 0.2, { speed: 2.0, up: 1.4, life: 0.4, biasX: 0.8, biasY: 0.3, colors: TURF_COLORS });
+      const pop = makeBurst(seed * 3 + 3, 7, handKey.x, handKey.y + 0.1, { speed: 1.5, up: 1.1, life: 0.32, size: 0.035, colors: CHALK_COLORS });
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const rb = rbAt(t), qbp = qbAt(t);
+        const ballW = localToWorld(rb, rb.facing, 0.62, 0.22);
+        const ball = { x: ballW.x, y: ballW.y, z: 0.56, rot: rb.facing - 0.25 };
+        const runner = {
+          id: 'rb', number: '22', team: 'home', x: rb.x, y: rb.y, facing: rb.facing, hop: 0, stride: t * 14.2 + 0.3,
+          armPose: 'run', reachBall: true, feet: null
+        };
+        const qb = {
+          id: 'qb', number: '12', team: 'home', x: qbp.x, y: qbp.y, facing: qbp.facing, hop: 0, stride: t * 7 + 0.5,
+          armPose: t < handoffT + 0.08 ? 'reach' : 'run', reachBall: t < handoffT + 0.08, feet: null
+        };
+        const bb = blockAt(t), db = defAt(t), dF = defFace(t), hnd = handAt(t);
+        const blockerFace = Math.atan2(handKey.y - bb.y, handKey.x - bb.x);
+        let blockerHand = null, blockerPose = 'reach';
+        if (hnd) {
+          if (mode === 'legal' && t > releaseT) { blockerHand = null; blockerPose = 'brace'; }
+          else { blockerHand = hnd; blockerPose = 'reach'; }
+        }
+        const blocker = {
+          id: 'ol', number: '68', team: 'home', x: bb.x, y: bb.y, facing: blockerFace, hop: 0, stride: t * 5.5 + 1.1,
+          armPose: blockerPose, reachBall: false, handTarget: blockerHand, feet: null
+        };
+        let defHand = null;
+        if (t >= engageT - 0.15) {
+          if (mode === 'legal' && t > releaseT + 0.03) defHand = { x: rb.x - 0.42, y: rb.y - 0.04 };
+          else defHand = hnd || handEngage;
+        }
+        const defender = {
+          id: 'lb', number: '54', team: 'away', x: db.x, y: db.y, facing: dF, hop: mode === 'hold' ? 0.05 * Math.sin(Math.PI * clamp((t - engageT) / 0.35)) * (t > engageT && t < engageT + 0.35 ? 1 : 0) : 0,
+          stride: t * 12 + 2.2, armPose: defHand ? 'reach' : 'run', reachBall: false, handTarget: defHand, feet: null
+        };
+
+        const fx = [];
+        if (t > engageT - 0.25) {
+          const aa = clamp((t - (engageT - 0.25)) / 0.2);
+          fx.push({ type: 'ring', x: db.x, y: db.y, rx: 0.68, ry: 0.5, rot: dF, color: 'rgba(245,242,232,.55)', width: 0.035, dash: [0.14, 0.11], alpha: 0.85 * aa });
+        }
+        if (hnd && mode === 'legal' && t < releaseT) {
+          fx.push({ type: 'ring', x: hnd.x, y: hnd.y, rx: 0.15, ry: 0.15, color: 'rgba(245,242,232,.68)', width: 0.04, alpha: 0.8 });
+        }
+        if (hnd && mode !== 'legal') {
+          const aa = clamp((t - (engageT + 0.05)) / 0.3);
+          const col = mode === 'obvious' ? '#FF6A1A' : '#FFD23F';
+          fx.push({ type: 'ring', x: hnd.x, y: hnd.y, rx: mode === 'obvious' ? 0.30 : 0.23, ry: mode === 'obvious' ? 0.25 : 0.20, color: col, width: 0.06, alpha: 0.95 * aa });
+          fx.push({ type: 'line', x1: hnd.x, y1: hnd.y, x2: db.x - 0.12, y2: db.y - 0.34, color: 'rgba(244,240,229,.85)', width: 0.04, alpha: 0.8 * aa });
+          fx.push({ type: 'line', x1: hnd.x, y1: hnd.y, x2: db.x + 0.16, y2: db.y - 0.22, color: 'rgba(244,240,229,.85)', width: 0.04, alpha: 0.8 * aa });
+          fx.push({ type: 'arrow', x1: db.x + 0.1, y1: db.y + 0.05, x2: db.x + 0.62, y2: db.y + 0.22, color: 'rgba(245,242,232,.45)', width: 0.04, alpha: 0.75 * aa, head: 0.18 });
+        }
+
+        const particles = [].concat(
+          burstAt(pop, t - engageT, handKey.x, handKey.y + 0.1),
+          burstAt(scuff, t - key, rbKey.x, rbKey.y + 0.2)
+        );
+        const marks = t >= key ? [{ x: rbKey.x - 0.18, y: rbKey.y + 0.3, rx: 0.34, ry: 0.2, rot: 0.25, strength: 0.8 }] : [];
+        return { players: [qb, runner, blocker, defender], ball, particles, marks, fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes: [engageT],
+        flagSpot: { x: handKey.x + 0.05, y: handKey.y + 0.35 },
+        cameras: [
+          { name: 'WIDE', x: 96.0, y: 49.25, zoom: 1.65 },
+          { name: 'TRENCH', x: 96.45, y: 49.65, zoom: 3.45 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 7 — TUCK / FORWARD PASS vs. STRIP-SACK
+  // incomplete: arm is driving forward with control when the ball comes out
+  // fumble    : arm is still cocked back when the ball is knocked loose
+  // ===========================================================================
+  SCENARIOS.stripSack = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'incomplete' : 'fumble');
+      const seed = def.params?.seed ?? 151;
+      const isIncomplete = mode === 'incomplete';
+      const sepT = key - (mode === 'obvious' ? 0.20 : 0.075);
+      const contactT = key;
+      const qbFace = 0.05;
+      const qbAt = (t) => {
+        const recoil = isIncomplete ? 0 : (mode === 'obvious' ? 0.11 : 0.06) * easeOutCubic(clamp((t - (key - 0.04)) / 0.22));
+        return {
+          x: 96.15 - recoil + (isIncomplete ? 0.08 * smooth(clamp(t / key)) : 0),
+          y: 47.1 + (isIncomplete ? 0.04 * smooth(clamp(t / key)) : 0),
+          facing: qbFace - recoil * 1.3
+        };
+      };
+      const chestH = { x: 0.30, y: 0.40 };
+      function armAt(t) {
+        if (t < key - 0.55) return chestH;
+        if (t < key - 0.30) { const u = smooth(clamp((t - (key - 0.55)) / 0.25)); return { x: lerp(0.30, -0.16, u), y: lerp(0.40, 0.64, u) }; }
+        if (isIncomplete) {
+          if (t < sepT) { const u = easeInQuad(clamp((t - (key - 0.30)) / (sepT - (key - 0.30)))); return { x: lerp(-0.16, 0.92, u), y: lerp(0.64, 0.20, u) }; }
+          const u = easeOutCubic(clamp((t - sepT) / 0.13));
+          return { x: lerp(0.92, 1.04, u), y: lerp(0.20, 0.24, u) };
+        }
+        const u = easeOutCubic(clamp((t - (key - 0.30)) / 0.30));
+        return { x: lerp(-0.16, -0.22, u), y: lerp(0.64, 0.74, u) };
+      }
+      const offAt = () => isIncomplete ? { x: 0.34, y: -0.42 } : { x: 0.42, y: -0.46 };
+      const handWorld = (t) => { const b = qbAt(t); const a = armAt(t); return localToWorld(b, b.facing, a.x, a.y); };
+      const sepBody = qbAt(sepT);
+      const sepHand = localToWorld(sepBody, sepBody.facing, armAt(sepT).x, armAt(sepT).y);
+      const looseVel = isIncomplete ? { x: 5.2, y: 0.3, z: 1.15 } : mode === 'obvious' ? { x: -4.4, y: 1.9, z: 2.8 } : { x: -3.9, y: 1.6, z: 2.55 };
+      const traj = buildLooseBall(sepT, { x: sepHand.x, y: sepHand.y, z: 0.57, rot: sepBody.facing + 0.15 }, looseVel, dur - sepT + 0.25);
+
+      const hit = localToWorld(qbAt(key), qbAt(key).facing, 0.54, 0.42);
+      const rKey = { x: hit.x + 0.52, y: hit.y - 0.52 };
+      const rStart = { x: 100.35, y: 44.65 };
+      const rAt = (t) => {
+        if (t <= key) { const u = clamp(t / key); const e = u * 0.6 + smooth(u) * 0.4; return { x: lerp(rStart.x, rKey.x, e), y: lerp(rStart.y, rKey.y, e) }; }
+        const u = easeOutCubic(clamp((t - key) / 0.55));
+        return { x: rKey.x + (isIncomplete ? 0.36 : 0.14) * u, y: rKey.y + (isIncomplete ? 0.05 : -0.04) * u };
+      };
+      const rusherTarget = (t) => {
+        if (t < key - 0.34) return null;
+        if (t <= key + 0.22) return hit;
+        const u = clamp((t - (key + 0.22)) / 0.3);
+        const q = qbAt(t);
+        return { x: lerp(hit.x, q.x + 0.3, u), y: lerp(hit.y, q.y + 0.2, u) };
+      };
+      const pop = makeBurst(seed * 5 + 2, 6, hit.x, hit.y, { speed: 1.2, up: 1.0, life: 0.26, size: 0.035, colors: CHALK_COLORS });
+
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 96.2, y: 46.8, zoom: 1.18 },
+        { at: dur * 0.45, x: 96.35, y: 46.95, zoom: 1.42 },
+        { at: key, x: 96.65, y: 47.05, zoom: 1.72 },
+        { at: dur, x: 96.7, y: 47.08, zoom: 1.78 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const q = qbAt(t);
+        const qb = {
+          id: 'qb', number: '12', team: 'home', x: q.x, y: q.y, facing: q.facing, hop: 0, stride: t * 6 + 0.6,
+          armPose: 'run', reachBall: false, armOverride: { right: armAt(t), left: offAt() }, feet: null
+        };
+        let ball;
+        if (t < sepT) {
+          const h = handWorld(t);
+          ball = { x: h.x, y: h.y, z: 0.56, rot: q.facing + 0.52 };
+        } else {
+          const s = sampleLoose(traj, sepT, t);
+          ball = { x: s.x, y: s.y, z: s.z, rot: s.rot };
+        }
+        const rp = rAt(t), rt = rusherTarget(t);
+        const rHop = mode === 'obvious' ? 0.16 * Math.sin(Math.PI * clamp((t - (key - 0.32)) / 0.4)) * (t > key - 0.32 && t < key + 0.08 ? 1 : 0) : 0;
+        const edge = {
+          id: 'edge', number: '55', team: 'away', x: rp.x, y: rp.y, facing: Math.atan2(hit.y - rp.y, hit.x - rp.x), hop: rHop,
+          stride: t * 13.6 + 1.8, armPose: t > key - 0.34 ? 'reach' : 'run', reachBall: false, handTarget: rt, feet: null
+        };
+        const ol = {
+          id: 'ol', number: '70', team: 'home', x: 95.42 + 0.03 * Math.sin(t * 2.2), y: 48.5, facing: 0.22, hop: 0, stride: t * 5 + 1.2,
+          armPose: 'run', reachBall: false, feet: null
+        };
+        const d2 = easeInOut(clamp(t / dur));
+        const edge2 = {
+          id: 'e2', number: '91', team: 'away', x: lerp(99.15, 97.55, d2), y: lerp(44.05, 45.62, d2),
+          facing: Math.atan2(46.9 - 45.62, 96.2 - 97.55), hop: 0, stride: t * 12 + 1.0, armPose: 'run', reachBall: false, feet: null
+        };
+
+        const fx = [];
+        if (t >= sepT) {
+          const aa = clamp((t - sepT) / 0.1) * clamp(1 - (t - (key + 0.6)) / 0.4);
+          if (isIncomplete) {
+            fx.push({ type: 'arrow', x1: sepHand.x, y1: sepHand.y, x2: ball.x + 0.28, y2: ball.y, color: 'rgba(245,242,232,.85)', width: 0.055, alpha: clamp(aa, 0, 1), head: 0.22 });
+            fx.push({ type: 'ring', x: sepHand.x, y: sepHand.y, rx: 0.2, ry: 0.2, color: 'rgba(245,242,232,.6)', width: 0.04, alpha: 0.7 * clamp(aa, 0, 1) });
+          } else {
+            fx.push({ type: 'ring', x: ball.x, y: ball.y, rx: 0.24, ry: 0.24, color: mode === 'obvious' ? '#FF6A1A' : '#FFD23F', width: 0.055, alpha: 0.9 * clamp(aa, 0, 1) });
+            fx.push({ type: 'arrow', x1: sepHand.x, y1: sepHand.y, x2: ball.x, y2: ball.y, color: 'rgba(255,106,26,.8)', width: 0.05, alpha: 0.85 * clamp(aa, 0, 1), head: 0.2 });
+          }
+        }
+        if (t > key - 0.3) {
+          const aa = clamp((t - (key - 0.3)) / 0.14);
+          fx.push({ type: 'ring', x: hit.x, y: hit.y, rx: mode === 'obvious' ? 0.3 : 0.24, ry: mode === 'obvious' ? 0.26 : 0.21, color: isIncomplete ? 'rgba(245,242,232,.65)' : '#FFD23F', width: 0.05, alpha: 0.85 * aa });
+        }
+        const particles = burstAt(pop, t - (key - 0.02), hit.x, hit.y);
+        return { players: [qb, ol, edge2, edge], ball, particles, marks: [], fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes: [contactT],
+        cameras: [
+          { name: 'WIDE', x: 96.75, y: 46.95, zoom: 1.72 },
+          { name: 'SIDE QB', x: 96.7, y: 47.05, zoom: 3.3 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 8 — PUNT AT THE 1 (DOWNED vs. TOUCHBACK)
+  // touchback: a trailing heel grazes the white goal line while batting the ball
+  // downed   : cleats and hands stay strictly in the field of play
+  // ===========================================================================
+  SCENARIOS.puntAtOne = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 1 ? 'touchback' : 'downed');
+      const seed = def.params?.seed ?? 171;
+      const lineInnerX = FIELD.goalX - 0.12;
+      const edgeDelta = mode === 'touchback' ? 0.06 : mode === 'downed' ? -0.12 : -0.55;
+      const shoeAngLow = Math.PI + 0.12, shoeAngHigh = Math.PI - 0.1;
+      const heelLow = (SHOE_LEN / 2) * Math.abs(Math.cos(shoeAngLow));
+      const footLowX = lineInnerX + edgeDelta - heelLow;
+      const footHighX = footLowX - 0.14;
+      const footLowY = 52.24, footHighY = 50.86;
+      const bodyKey = { x: 99.33, y: 51.55 };
+      const gunFace = 2.86;
+      const diveT = key - 0.5;
+      const gStart = { x: 100.95, y: 49.85 }, gReady = { x: 99.65, y: 51.22 };
+      const gunAt = (t) => {
+        if (t < diveT) { const u = clamp(t / diveT); const e = u * 0.7 + smooth(u) * 0.3; return { x: lerp(gStart.x, gReady.x, e), y: lerp(gStart.y, gReady.y, e), facing: 2.35 }; }
+        const u = smooth(clamp((t - diveT) / (key - diveT)));
+        const after = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: lerp(gReady.x, bodyKey.x, u) + 0.06 * after, y: lerp(gReady.y, bodyKey.y, u) + 0.03 * after, facing: lerpAngle(2.35, gunFace, u) };
+      };
+      const gunFeet = (t) => {
+        if (t < diveT) return null;
+        const k = smooth(clamp((t - diveT) / (key - diveT)));
+        return [
+          { x: lerp(gReady.x - 0.02, footHighX, k), y: lerp(gReady.y - 0.38, footHighY, k), angle: lerpAngle(2.35, shoeAngHigh, k) },
+          { x: lerp(gReady.x + 0.10, footLowX, k), y: lerp(gReady.y + 0.28, footLowY, k), angle: lerpAngle(2.6, shoeAngLow, k) }
+        ];
+      };
+
+      const t1 = key - 0.85, t2 = key - 0.02;
+      const S = { x: 92.2, y: 48.2 }, L1 = { x: 98.28, y: 51.52 }, L2 = { x: 98.74, y: 51.82 }, L3 = { x: 99.5, y: 51.98 };
+      function ballPre(t) {
+        if (t < t1) {
+          const s = clamp(t / t1);
+          return { x: lerp(S.x, L1.x, s), y: lerp(S.y, L1.y, s), z: lerp(6.4, 0.28, s) + 4 * 1.0 * s * (1 - s), rot: 0.4 + s * 5.5 };
+        }
+        if (t < t2) {
+          const p = clamp((t - t1) / (t2 - t1));
+          return { x: lerp(L1.x, L2.x, p), y: lerp(L1.y, L2.y, p), z: 0.28 + 4 * 1.15 * p * (1 - p), rot: 6 + p * 5.2 };
+        }
+        const p = clamp((t - t2) / 0.55);
+        return { x: lerp(L2.x, L3.x, p), y: lerp(L2.y, L3.y, p), z: 0.28 + 4 * 0.42 * p * (1 - p), rot: 11.2 + p * 2.2 };
+      }
+      const keyBall = ballPre(key);
+      const batTraj = buildLooseBall(key, { x: keyBall.x, y: keyBall.y, z: keyBall.z, rot: keyBall.rot }, { x: -4.4, y: -1.2, z: 2.5 }, dur - key + 0.3);
+      const batPoint = { x: keyBall.x, y: keyBall.y - keyBall.z * 0.55 };
+      const handTargetAt = (t) => {
+        if (t < diveT - 0.08 || t > key + 0.36) return null;
+        if (t <= key) { const b = ballPre(t); return { x: b.x, y: b.y - b.z * 0.55 }; }
+        const u = easeOutCubic(clamp((t - key) / 0.36));
+        return { x: lerp(batPoint.x, bodyKey.x - 0.2, u), y: lerp(batPoint.y, bodyKey.y - 0.1, u) };
+      };
+      const landBurst = makeBurst(seed * 3 + 6, 8, L1.x, L1.y, { speed: 1.5, up: 1.1, life: 0.34, colors: TURF_COLORS, biasX: 0.6, biasY: 0.3 });
+      const batBurst = makeBurst(seed * 3 + 5, 9, L2.x, L2.y, { speed: 1.8, up: 1.3, life: 0.36, colors: CHALK_COLORS.concat(['#E8E3D4']), biasX: -0.5, biasY: -0.2 });
+      const mateAt = (t) => { const u = clamp(t / dur); const e = u * 0.75 + smooth(u) * 0.25; return { x: lerp(96.6, 97.85, e), y: lerp(48.95, 50.15, e), facing: 0.5 }; };
+
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 96.2, y: 47.9, zoom: 1.08 },
+        { at: dur * 0.32, x: 97.35, y: 49.2, zoom: 1.22 },
+        { at: dur * 0.62, x: 98.55, y: 50.3, zoom: 1.46 },
+        { at: key, x: 99.05, y: 50.65, zoom: 1.68 },
+        { at: dur, x: 99.15, y: 50.72, zoom: 1.72 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const gp = gunAt(t), ht = handTargetAt(t), mp = mateAt(t);
+        const ball = t < key ? ballPre(t) : (() => { const s = sampleLoose(batTraj, key, t); return { x: s.x, y: s.y, z: s.z, rot: s.rot }; })();
+        const gunner = {
+          id: 'gun', number: '28', team: 'home', x: gp.x, y: gp.y, facing: gp.facing,
+          hop: t >= diveT ? 0.10 * Math.sin(Math.PI * clamp((t - diveT) / (key - diveT))) : 0,
+          stride: t * 13.5 + 1.0, armPose: ht ? 'reach' : (t > key + 0.32 ? 'brace' : 'run'), reachBall: false, handTarget: ht, feet: gunFeet(t)
+        };
+        const mate = { id: 'cov', number: '24', team: 'home', x: mp.x, y: mp.y, facing: mp.facing, hop: 0, stride: t * 12.8 + 2.4, armPose: 'run', reachBall: false, feet: null };
+
+        const fx = [];
+        const aa = clamp((t - (key - 0.45)) / 0.25);
+        if (aa > 0) {
+          const col = mode === 'touchback' ? '#FF6A1A' : 'rgba(245,242,232,.85)';
+          fx.push({ type: 'ring', x: footLowX + 0.02, y: footLowY + 0.02, rx: 0.27, ry: 0.23, rot: shoeAngLow, color: col, width: 0.055, alpha: 0.95 * aa });
+          fx.push({ type: 'ring', x: lineInnerX + edgeDelta, y: footLowY, rx: 0.11, ry: 0.11, color: col, width: 0.05, alpha: 0.95 * aa });
+          fx.push({ type: 'dot', x: lineInnerX + edgeDelta, y: footLowY, r: 0.045, color: col, alpha: 0.95 * aa });
+        }
+        const particles = [].concat(
+          burstAt(landBurst, t - t1, L1.x, L1.y),
+          burstAt(batBurst, t - key, L2.x, L2.y)
+        );
+        const marks = t >= key ? [{ x: L2.x - 0.06, y: L2.y + 0.08, rx: 0.3, ry: 0.18, rot: 0.3, strength: 0.8 }] : [];
+        return { players: [mate, gunner], ball, particles, marks, fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes: [key],
+        cameras: [
+          { name: 'WIDE', x: 98.5, y: 49.95, zoom: 1.7 },
+          { name: 'PYLON', x: 100.0, y: 51.72, zoom: 2.95 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 9 — ROUGHING THE PASSER
+  // legal: clean simultaneous hit driven by momentum as the ball comes out
+  // late : clear gap after release before the shove arrives
+  // obvious: late helmet-to-helmet hit with a full bodyweight drive
+  // ===========================================================================
+  SCENARIOS.roughingPasser = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'late' : 'legal');
+      const seed = def.params?.seed ?? 191;
+      const lead = mode === 'legal' ? 0.035 : mode === 'late' ? 0.24 : 0.46;
+      const releaseT = key - lead;
+      const contactT = key;
+      const arriveT = key + 0.55;
+      const T = { x: 103.25, y: 49.15 };
+      const RcatchFace = -2.2;
+      const rc = localToWorld({ x: 0, y: 0 }, RcatchFace, 0.66, 0.1);
+      const Rcatch = { x: T.x - rc.x, y: T.y - rc.y };
+      const Rstart = { x: 100.25, y: 47.05 };
+      const routeFace = Math.atan2(Rcatch.y - Rstart.y, Rcatch.x - Rstart.x);
+      const qbBase = { x: 96.12, y: 46.55 };
+      const qbFace = 0.36;
+      const qbAt = (t) => {
+        const hit = clamp((t - (key - 0.03)) / 0.28);
+        const shove = mode === 'legal' ? 0 : (mode === 'late' ? 0.16 : 0.30) * easeOutCubic(hit);
+        return { x: qbBase.x - shove + 0.05 * smooth(clamp(t / key)), y: qbBase.y - shove * 0.45 + 0.02 * Math.sin(t * 2), facing: qbFace - shove * 0.5 };
+      };
+      const handAt = (t) => {
+        const cockT = releaseT - 0.22;
+        if (t < cockT - 0.2) return { x: 0.32, y: 0.38 };
+        if (t < cockT) { const u = smooth(clamp((t - (cockT - 0.2)) / 0.2)); return { x: lerp(0.32, -0.12, u), y: lerp(0.38, 0.62, u) }; }
+        if (t < releaseT) { const u = easeInOut(clamp((t - cockT) / (releaseT - cockT))); return { x: lerp(-0.12, 0.86, u), y: lerp(0.62, 0.22, u) }; }
+        const u = easeOutCubic(clamp((t - releaseT) / 0.14));
+        return { x: lerp(0.86, 0.99, u), y: lerp(0.22, 0.28, u) };
+      };
+      const handW = (t) => { const b = qbAt(t); const h = handAt(t); return localToWorld(b, b.facing, h.x, h.y); };
+      const relBody = qbAt(releaseT);
+      const relPos = localToWorld(relBody, relBody.facing, handAt(releaseT).x, handAt(releaseT).y);
+
+      function ballAt(t) {
+        if (t < releaseT) { const h = handW(t); return { x: h.x, y: h.y, z: 0.56, rot: qbAt(t).facing + 0.35 }; }
+        if (t < arriveT) {
+          const s = clamp((t - releaseT) / (arriveT - releaseT));
+          return { x: lerp(relPos.x, T.x, s), y: lerp(relPos.y, T.y, s) + Math.sin(Math.PI * s) * 0.24, z: lerp(0.56, 0.62, s) + 4 * 2.6 * s * (1 - s), rot: 0.5 + s * 9.5 };
+        }
+        const hp = localToWorld(Rcatch, RcatchFace, 0.66, 0.1);
+        const u = easeOutCubic(clamp((t - arriveT) / 0.16));
+        return { x: hp.x + 0.10 * u, y: hp.y - 0.05 * u, z: lerp(0.60, 0.52, u), rot: lerpAngle(10, RcatchFace - 0.2, easeInOut(clamp((t - arriveT) / 0.18))) };
+      }
+      const recvAt = (t) => {
+        if (t < arriveT - 0.14) {
+          const u = clamp(t / (arriveT - 0.14));
+          const e = u * 0.68 + smooth(u) * 0.32;
+          const p = { x: lerp(Rstart.x, Rcatch.x, e), y: lerp(Rstart.y, Rcatch.y, e) };
+          const turn = smooth(clamp((t - (arriveT - 0.62)) / 0.44));
+          return { x: p.x, y: p.y, facing: lerpAngle(routeFace, RcatchFace, turn) };
+        }
+        const drift = easeOutCubic(clamp((t - arriveT) / (dur - arriveT)));
+        return { x: Rcatch.x + 0.18 * drift, y: Rcatch.y - 0.10 * drift, facing: RcatchFace };
+      };
+
+      const qbk = qbAt(key);
+      const hitPoint = localToWorld(qbk, qbk.facing, mode === 'legal' ? 0.38 : mode === 'obvious' ? 0.56 : 0.44, mode === 'legal' ? 0.12 : mode === 'obvious' ? 0.34 : 0.24);
+      const dKey = { x: hitPoint.x + 0.56, y: hitPoint.y - 0.40 };
+      const dStart = { x: 100.3, y: 43.55 };
+      const dAt = (t) => {
+        if (t <= key) { const u = clamp(t / key); const e = u * 0.58 + smooth(u) * 0.42; return { x: lerp(dStart.x, dKey.x, e), y: lerp(dStart.y, dKey.y, e) }; }
+        const u = easeOutCubic(clamp((t - key) / (dur - key)));
+        if (mode === 'legal') { const q = qbAt(t); return { x: q.x + (dKey.x - qbBase.x) * 0.9, y: q.y + (dKey.y - qbBase.y) * 0.9 }; }
+        return { x: dKey.x + 0.20 * u, y: dKey.y + 0.08 * u };
+      };
+      const hitBurst = makeBurst(seed * 4 + 1, 10, hitPoint.x, hitPoint.y, { speed: 2.2, up: 1.5, life: 0.34, size: 0.035, colors: CHALK_COLORS.concat(['#FFD23F']) });
+
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 95.3, y: 46.1, zoom: 1.08 },
+        { at: dur * 0.4, x: 95.9, y: 46.5, zoom: 1.25 },
+        { at: key, x: 96.6, y: 46.85, zoom: 1.55 },
+        { at: dur, x: 96.9, y: 47.0, zoom: 1.62 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const q = qbAt(t), ball = ballAt(t), rb = recvAt(t);
+        const qb = {
+          id: 'qb', number: '12', team: 'home', x: q.x, y: q.y, facing: q.facing, hop: 0, stride: t * 6 + 0.6,
+          armPose: 'run', reachBall: false, armOverride: { right: handAt(t), left: { x: 0.32, y: -0.42 } }, feet: null
+        };
+        const receiver = {
+          id: 'wr', number: '88', team: 'home', x: rb.x, y: rb.y, facing: rb.facing, hop: 0.08 * Math.sin(Math.PI * clamp((t - (arriveT - 0.34)) / 0.42)) * (t > arriveT - 0.34 && t < arriveT + 0.08 ? 1 : 0),
+          stride: t * 12.8 + 0.9, armPose: t > arriveT - 0.36 ? 'reach' : 'run', reachBall: t > arriveT - 0.36, feet: null
+        };
+        const dp = dAt(t);
+        const defender = {
+          id: 'edge', number: '55', team: 'away', x: dp.x, y: dp.y, facing: Math.atan2(hitPoint.y - dp.y, hitPoint.x - dp.x),
+          hop: mode === 'obvious' ? 0.26 * Math.sin(Math.PI * clamp((t - (key - 0.4)) / 0.5)) * (t > key - 0.4 && t < key + 0.1 ? 1 : 0) : mode === 'legal' ? 0.07 * Math.sin(Math.PI * clamp((t - (key - 0.2)) / 0.3)) * (t > key - 0.2 && t < key + 0.1 ? 1 : 0) : 0,
+          stride: t * 13.4 + 1.6, armPose: t > key - 0.32 ? 'reach' : 'run', reachBall: false,
+          handTarget: t > key - 0.3 ? hitPoint : null, feet: null
+        };
+        const ol = {
+          id: 'ol', number: '70', team: 'home', x: 95.25, y: 48.05, facing: 0.4, hop: 0, stride: t * 5.2 + 1.1,
+          armPose: 'run', reachBall: false, feet: null
+        };
+
+        const fx = [];
+        if (t > releaseT + 0.01) {
+          const tr = clamp((t - releaseT) / 0.06);
+          fx.push({ type: 'line', x1: relPos.x, y1: relPos.y, x2: ball.x, y2: ball.y, color: 'rgba(245,242,232,.4)', width: 0.04, dash: [0.13, 0.13], alpha: 0.8 * tr });
+        }
+        const aa = clamp((t - (key - 0.3)) / 0.15);
+        if (aa > 0) {
+          const col = mode === 'legal' ? 'rgba(245,242,232,.72)' : mode === 'late' ? '#FFD23F' : '#FF6A1A';
+          fx.push({ type: 'ring', x: hitPoint.x, y: hitPoint.y, rx: mode === 'obvious' ? 0.34 : 0.25, ry: mode === 'obvious' ? 0.29 : 0.22, color: col, width: 0.055, alpha: 0.92 * aa });
+          if (mode === 'obvious') {
+            fx.push({ type: 'ring', x: hitPoint.x, y: hitPoint.y, rx: 0.48, ry: 0.4, color: '#FF6A1A', width: 0.045, alpha: 0.62 * aa });
+            for (let i = 0; i < 6; i++) {
+              const an = i * Math.PI / 3 + 0.25;
+              fx.push({ type: 'line', x1: hitPoint.x + Math.cos(an) * 0.52, y1: hitPoint.y + Math.sin(an) * 0.44, x2: hitPoint.x + Math.cos(an) * 0.7, y2: hitPoint.y + Math.sin(an) * 0.6, color: '#FF6A1A', width: 0.05, alpha: 0.8 * aa });
+            }
+          }
+          if (mode !== 'legal') fx.push({ type: 'arrow', x1: dp.x, y1: dp.y, x2: lerp(dp.x, hitPoint.x, 0.92), y2: lerp(dp.y, hitPoint.y, 0.92), color: mode === 'obvious' ? 'rgba(255,106,26,.8)' : 'rgba(255,210,63,.8)', width: 0.055, alpha: 0.82 * aa, head: 0.2 });
+        }
+        const particles = burstAt(hitBurst, t - key, hitPoint.x, hitPoint.y);
+        return { players: [qb, ol, receiver, defender], ball, particles, marks: [], fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes: [contactT],
+        flagSpot: { x: hitPoint.x + 0.08, y: hitPoint.y + 0.38 },
+        cameras: [
+          { name: 'WIDE', x: 96.7, y: 47.15, zoom: 1.66 },
+          { name: 'POCKET', x: 97.25, y: 47.25, zoom: 2.3 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // SCENARIO 10 — SIDELINE RECOVERY (LOOSE BALL)
+  // turnover: recovering defender secures control while fully in bounds
+  // oob     : a trailing toe/knee touches the white sideline before control
+  // ===========================================================================
+  SCENARIOS.sidelineRecovery = {
+    build(def) {
+      const dur = def.duration, key = def.keyMomentTime * dur;
+      const mode = def.params?.mode || (def.correctVerdict === 0 ? 'turnover' : 'obvious');
+      const seed = def.params?.seed ?? 211;
+      const lineInner = FIELD.sidelineY - 0.12;
+      const edgeTarget = mode === 'turnover' ? lineInner - 0.14 : mode === 'oob' ? lineInner + 0.06 : lineInner + 0.42;
+      const bodyBaseY = mode === 'obvious' ? 52.58 : 52.35;
+      const homeKey = { x: mode === 'obvious' ? 105.78 : 105.85, y: bodyBaseY };
+      const awayKey = { x: 107.02, y: bodyBaseY - 0.12 };
+      const ballKey = { x: 106.42, y: bodyBaseY + 0.38 };
+      const homeFace = 0.72, shoeAngOut = 1.12;
+      const heelHalfY = (SHOE_LEN / 2) * Math.abs(Math.sin(shoeAngOut));
+      const footOut = { x: homeKey.x + 0.31, y: edgeTarget - heelHalfY, angle: shoeAngOut };
+      const footIn = { x: homeKey.x + 0.06, y: edgeTarget - heelHalfY - 0.36, angle: shoeAngOut - 0.12 };
+
+      const hStart = { x: 103.95, y: 50.85 }, hCrouch = { x: 105.15, y: 51.55 };
+      const homeAt = (t) => {
+        if (t <= key - 0.42) { const u = clamp(t / (key - 0.42)); const e = u * 0.68 + smooth(u) * 0.32; return { x: lerp(hStart.x, hCrouch.x, e), y: lerp(hStart.y, hCrouch.y, e), facing: 0.66 }; }
+        const u = smooth(clamp((t - (key - 0.42)) / 0.42));
+        const after = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: lerp(hCrouch.x, homeKey.x, u) + 0.05 * after, y: lerp(hCrouch.y, homeKey.y, u) + 0.02 * after, facing: lerpAngle(0.66, homeFace, u) };
+      };
+      const homeHop = (t) => { const t0 = key - 0.42, t1 = key + 0.02; if (t <= t0 || t >= t1) return 0; return 0.20 * Math.sin(Math.PI * clamp((t - t0) / (t1 - t0))); };
+      const homeFeet = (t) => {
+        if (t < key - 0.42) return null;
+        const k = smooth(clamp((t - (key - 0.42)) / 0.42));
+        return [
+          { x: lerp(hCrouch.x - 0.18, footIn.x, k), y: lerp(hCrouch.y - 0.16, footIn.y, k), angle: lerpAngle(0.7, footIn.angle, k) },
+          { x: lerp(hCrouch.x + 0.02, footOut.x, k), y: lerp(hCrouch.y + 0.12, footOut.y, k), angle: lerpAngle(0.9, footOut.angle, k) }
+        ];
+      };
+      const aStart = { x: 107.95, y: 50.75 }, aCrouch = { x: 107.38, y: 51.62 };
+      const aFaceKey = Math.atan2(ballKey.y - awayKey.y, ballKey.x - awayKey.x);
+      const awayAt = (t) => {
+        if (t <= key - 0.38) { const u = clamp(t / (key - 0.38)); const e = u * 0.66 + smooth(u) * 0.34; return { x: lerp(aStart.x, aCrouch.x, e), y: lerp(aStart.y, aCrouch.y, e), facing: 2.45 }; }
+        const u = smooth(clamp((t - (key - 0.38)) / 0.38));
+        const after = easeOutCubic(clamp((t - key) / (dur - key)));
+        return { x: lerp(aCrouch.x, awayKey.x, u) - 0.05 * after, y: lerp(aCrouch.y, awayKey.y, u) + 0.02 * after, facing: lerpAngle(2.45, aFaceKey, u) };
+      };
+      const awayHop = (t) => { const t0 = key - 0.38, t1 = key + 0.03; if (t <= t0 || t >= t1) return 0; return 0.17 * Math.sin(Math.PI * clamp((t - t0) / (t1 - t0))); };
+
+      const rollStart = { x: 104.35, y: 49.55 };
+      function ballRoll(t) {
+        const u = clamp(t / key);
+        const e = u * 0.82 + smooth(u) * 0.18;
+        return { x: lerp(rollStart.x, ballKey.x, e), y: lerp(rollStart.y, ballKey.y, e), z: 0.28 + Math.abs(Math.sin(u * Math.PI * 3.2)) * 0.62 * (1 - u * 0.72), rot: 0.4 + u * 15 };
+      }
+      const secureT = key - 0.04;
+      const outTraj = buildLooseBall(key, { x: ballKey.x, y: ballKey.y, z: 0.30, rot: 4.2 }, { x: 0.9, y: 2.4, z: 1.15 }, dur - key + 0.2);
+      function ballAt(t) {
+        if (mode === 'turnover') {
+          if (t < secureT) return ballRoll(Math.min(t, key));
+          const rb = homeAt(t);
+          const hp = localToWorld(rb, rb.facing, 0.66, 0.16);
+          const u = easeOutCubic(clamp((t - secureT) / 0.14));
+          const r0 = ballRoll(secureT);
+          return { x: lerp(r0.x, hp.x, u), y: lerp(r0.y, hp.y, u), z: lerp(r0.z, 0.42, u), rot: lerpAngle(r0.rot, rb.facing - 0.2, u) };
+        }
+        if (t < key) return ballRoll(t);
+        const s = sampleLoose(outTraj, key, t);
+        return { x: s.x, y: s.y, z: s.z, rot: s.rot };
+      }
+      const chaserAt = (t) => { const u = clamp(t / dur); const e = u * 0.7 + smooth(u) * 0.3; return { x: lerp(103.2, 104.8, e), y: lerp(49.0, 50.6, e), facing: 0.62 }; };
+      const chalk = makeBurst(seed * 3 + 1, 14, footOut.x, footOut.y, { speed: 1.9, up: 1.3, life: 0.42, colors: CHALK_COLORS.concat(['#E8E3D4', '#E8E3D4']), biasX: 0.3, biasY: 0.8 });
+      const rollPop = makeBurst(seed * 3 + 2, 8, ballKey.x, ballKey.y, { speed: 1.5, up: 1.1, life: 0.34, colors: TURF_COLORS });
+
+      const [replayStart, replayEnd] = windowAround(key, dur, def.replayLength ?? 1.8);
+      const cameraKeys = [
+        { at: 0, x: 104.4, y: 49.8, zoom: 1.2 },
+        { at: dur * 0.4, x: 105.2, y: 50.7, zoom: 1.36 },
+        { at: key, x: 105.9, y: 51.4, zoom: 1.6 },
+        { at: dur, x: 106.05, y: 51.55, zoom: 1.66 }
+      ];
+
+      function sample(t) {
+        t = clamp(t, 0, dur);
+        const ball = ballAt(t), hp = homeAt(t), ap = awayAt(t), cp = chaserAt(t);
+        const hTarget = t >= key - 0.36 ? { x: ball.x, y: ball.y - (ball.z || 0) * 0.55 } : null;
+        const aTarget = t >= key - 0.34 ? { x: ball.x, y: ball.y - (ball.z || 0) * 0.55 } : null;
+        const home = {
+          id: 'db', number: '27', team: 'home', x: hp.x, y: hp.y, facing: hp.facing, hop: homeHop(t), stride: t * 13 + 1.2,
+          armPose: hTarget ? 'reach' : 'run', reachBall: false, handTarget: hTarget, feet: homeFeet(t)
+        };
+        const away = {
+          id: 'wr', number: '85', team: 'away', x: ap.x, y: ap.y, facing: ap.facing, hop: awayHop(t), stride: t * 13.2 + 2.4,
+          armPose: aTarget ? 'reach' : 'run', reachBall: false, handTarget: aTarget, feet: null
+        };
+        const chaser = { id: 'wr2', number: '83', team: 'away', x: cp.x, y: cp.y, facing: cp.facing, hop: 0, stride: t * 12.6 + 0.6, armPose: 'run', reachBall: false, feet: null };
+
+        const fx = [];
+        const aa = clamp((t - (key - 0.42)) / 0.2);
+        if (aa > 0) {
+          const col = mode === 'turnover' ? 'rgba(245,242,232,.85)' : mode === 'obvious' ? '#FF6A1A' : '#FFD23F';
+          fx.push({ type: 'ring', x: footOut.x + 0.02, y: footOut.y + 0.02, rx: 0.27, ry: 0.23, rot: shoeAngOut, color: col, width: 0.055, alpha: 0.95 * aa });
+          fx.push({ type: 'dot', x: footOut.x, y: edgeTarget, r: 0.055, color: col, alpha: 0.9 * aa });
+          if (mode === 'obvious') fx.push({ type: 'ring', x: 106.05, y: lineInner + 0.16, rx: 0.34, ry: 0.22, color: '#FF6A1A', width: 0.06, alpha: 0.85 * aa });
+          if (mode === 'turnover' && t >= secureT) fx.push({ type: 'ring', x: ball.x, y: ball.y - 0.1, rx: 0.22, ry: 0.22, color: 'rgba(245,242,232,.65)', width: 0.04, alpha: 0.75 * aa });
+        }
+        const particles = [].concat(burstAt(chalk, t - key, footOut.x, footOut.y), burstAt(rollPop, t - (key - 0.1), ballKey.x, ballKey.y));
+        const marks = t >= key ? [{ x: homeKey.x + 0.15, y: homeKey.y + 0.25, rx: 0.4, ry: 0.24, rot: 0.3, strength: 0.9 }] : [];
+        return { players: [chaser, home, away], ball, particles, marks, fx };
+      }
+
+      return {
+        def, keyTime: key, replayStart, replayEnd, hitTimes: [key],
+        cameras: [
+          { name: 'WIDE', x: 106.0, y: 51.75, zoom: 1.72 },
+          { name: 'BOUNDARY', x: 106.25, y: 52.2, zoom: 3.1 }
+        ],
+        liveCamera: (t) => sampleCameraKeys(clamp(t, 0, dur), cameraKeys),
+        sample
+      };
+    }
+  };
+
+  // ===========================================================================
+  // PLAY DEFINITIONS — the 10-play shift pool
+  // homeTeamFavored = TRUE when the CORRECT verdict benefits the home team.
+  // An incorrect call is "against the home team" whenever homeTeamFavored is true.
+  // Each scenario type can be reused with different params; add new entries here.
+  // ===========================================================================
+  // Every play type has three variants: one tight borderline call, one standard
+  // borderline call (the other verdict is correct), and one obvious trap.
+  // tier is used only by the shift generator; tight and standard both remain
+  // non-obvious, so Replay Assist pays +150 on either.
+  const PLAY_POOL = [
+    // 1. Sideline / end-zone catch
+    {
+      id: 'catch-tight-catch', type: 'sidelineCatch', label: 'SIDELINE CATCH', tier: 'tight',
+      verdictOptions: ['CATCH / TD', 'INCOMPLETE'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.4, keyMomentTime: 0.72,
+      replayLength: 1.8, params: { seed: 11, margin: 0.12 }
+    },
+    {
+      id: 'catch-standard-incomplete', type: 'sidelineCatch', label: 'SIDELINE CATCH', tier: 'standard',
+      verdictOptions: ['CATCH / TD', 'INCOMPLETE'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.4, keyMomentTime: 0.72,
+      replayLength: 1.8, params: { seed: 23, margin: 0.30 }
+    },
+    {
+      id: 'catch-obvious-catch', type: 'sidelineCatch', label: 'SIDELINE CATCH', tier: 'obvious',
+      verdictOptions: ['CATCH / TD', 'INCOMPLETE'], correctVerdict: 0,
+      isObvious: true, homeTeamFavored: true, duration: 3.4, keyMomentTime: 0.72,
+      replayLength: 1.8, params: { seed: 37, margin: 0.72 }
+    },
+    // 2. Goal-line reach
+    {
+      id: 'goal-tight-td', type: 'goalLineReach', label: 'GOAL-LINE REACH', tier: 'tight',
+      verdictOptions: ['TOUCHDOWN', 'SHORT'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.2, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 41, margin: 0.15 }
+    },
+    {
+      id: 'goal-standard-short', type: 'goalLineReach', label: 'GOAL-LINE REACH', tier: 'standard',
+      verdictOptions: ['TOUCHDOWN', 'SHORT'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.2, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 53, margin: 0.34 }
+    },
+    {
+      id: 'goal-obvious-short', type: 'goalLineReach', label: 'GOAL-LINE REACH', tier: 'obvious',
+      verdictOptions: ['TOUCHDOWN', 'SHORT'], correctVerdict: 1,
+      isObvious: true, homeTeamFavored: false, duration: 3.2, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 67, margin: 0.44 }
+    },
+    // 3. Fumble vs. down by contact
+    {
+      id: 'fumble-tight-fumble', type: 'fumble', label: 'FUMBLE AT THE PYLON', tier: 'tight',
+      verdictOptions: ['FUMBLE', 'DOWN BY CONTACT'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.64,
+      replayLength: 1.8, params: { seed: 71, jarOffset: -0.16 }
+    },
+    {
+      id: 'fumble-standard-down', type: 'fumble', label: 'FUMBLE AT THE PYLON', tier: 'standard',
+      verdictOptions: ['FUMBLE', 'DOWN BY CONTACT'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.64,
+      replayLength: 1.8, params: { seed: 75, jarOffset: 0.22 }
+    },
+    {
+      id: 'fumble-obvious-down', type: 'fumble', label: 'FUMBLE AT THE PYLON', tier: 'obvious',
+      verdictOptions: ['FUMBLE', 'DOWN BY CONTACT'], correctVerdict: 1,
+      isObvious: true, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.64,
+      replayLength: 1.8, params: { seed: 79, jarOffset: 0.62 }
+    },
+    // 4. Contested interception
+    {
+      id: 'int-tight-pick', type: 'interception', label: 'CONTESTED INTERCEPTION', tier: 'tight',
+      verdictOptions: ['INTERCEPTION', 'CATCH / INCOMPLETE'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: false, duration: 3.2, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 83, mode: 'pick' }
+    },
+    {
+      id: 'int-standard-catch', type: 'interception', label: 'CONTESTED INTERCEPTION', tier: 'standard',
+      verdictOptions: ['INTERCEPTION', 'CATCH / INCOMPLETE'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: true, duration: 3.2, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 89, mode: 'catch', dStartLate: { x: 98.55, y: 47.85 }, dLate: { x: 100.25, y: 50.9 }, lateReach: 0.21 }
+    },
+    {
+      id: 'int-obvious-catch', type: 'interception', label: 'CONTESTED INTERCEPTION', tier: 'obvious',
+      verdictOptions: ['INTERCEPTION', 'CATCH / INCOMPLETE'], correctVerdict: 1,
+      isObvious: true, homeTeamFavored: true, duration: 3.2, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 97, mode: 'catch' }
+    },
+    // 5. Pass interference (DPI)
+    {
+      id: 'dpi-tight-noflag', type: 'passInterference', label: 'PASS INTERFERENCE', tier: 'tight',
+      verdictOptions: ['FLAG: DPI', 'NO FLAG'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.6, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 101, mode: 'legal' }
+    },
+    {
+      id: 'dpi-standard-flag', type: 'passInterference', label: 'PASS INTERFERENCE', tier: 'standard',
+      verdictOptions: ['FLAG: DPI', 'NO FLAG'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.6, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 103, mode: 'early' }
+    },
+    {
+      id: 'dpi-obvious-flag', type: 'passInterference', label: 'PASS INTERFERENCE', tier: 'obvious',
+      verdictOptions: ['FLAG: DPI', 'NO FLAG'], correctVerdict: 0,
+      isObvious: true, homeTeamFavored: true, duration: 3.6, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 107, mode: 'obvious' }
+    },
+    // 6. Holding / blindside block
+    {
+      id: 'hold-tight-noflag', type: 'holding', label: 'HOLDING / BLOCK', tier: 'tight',
+      verdictOptions: ['FLAG: HOLDING', 'NO FLAG'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.6, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 131, mode: 'legal' }
+    },
+    {
+      id: 'hold-standard-flag', type: 'holding', label: 'HOLDING / BLOCK', tier: 'standard',
+      verdictOptions: ['FLAG: HOLDING', 'NO FLAG'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.6, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 137, mode: 'hold' }
+    },
+    {
+      id: 'hold-obvious-flag', type: 'holding', label: 'HOLDING / BLOCK', tier: 'obvious',
+      verdictOptions: ['FLAG: HOLDING', 'NO FLAG'], correctVerdict: 0,
+      isObvious: true, homeTeamFavored: true, duration: 3.6, keyMomentTime: 0.66,
+      replayLength: 1.8, params: { seed: 139, mode: 'obvious' }
+    },
+    // 7. Tuck / forward pass vs. strip-sack
+    {
+      id: 'strip-tight-incomplete', type: 'stripSack', label: 'STRIP-SACK / PASS', tier: 'tight',
+      verdictOptions: ['INCOMPLETE', 'FUMBLE'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 151, mode: 'incomplete' }
+    },
+    {
+      id: 'strip-standard-fumble', type: 'stripSack', label: 'STRIP-SACK / PASS', tier: 'standard',
+      verdictOptions: ['INCOMPLETE', 'FUMBLE'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 157, mode: 'fumble' }
+    },
+    {
+      id: 'strip-obvious-fumble', type: 'stripSack', label: 'STRIP-SACK / PASS', tier: 'obvious',
+      verdictOptions: ['INCOMPLETE', 'FUMBLE'], correctVerdict: 1,
+      isObvious: true, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 163, mode: 'obvious' }
+    },
+    // 8. Punt at the 1
+    {
+      id: 'punt-tight-touchback', type: 'puntAtOne', label: 'PUNT AT THE 1', tier: 'tight',
+      verdictOptions: ['DOWNED AT 1', 'TOUCHBACK'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.7, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 171, mode: 'touchback' }
+    },
+    {
+      id: 'punt-standard-downed', type: 'puntAtOne', label: 'PUNT AT THE 1', tier: 'standard',
+      verdictOptions: ['DOWNED AT 1', 'TOUCHBACK'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.7, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 173, mode: 'downed' }
+    },
+    {
+      id: 'punt-obvious-downed', type: 'puntAtOne', label: 'PUNT AT THE 1', tier: 'obvious',
+      verdictOptions: ['DOWNED AT 1', 'TOUCHBACK'], correctVerdict: 0,
+      isObvious: true, homeTeamFavored: true, duration: 3.7, keyMomentTime: 0.67,
+      replayLength: 1.8, params: { seed: 179, mode: 'obvious' }
+    },
+    // 9. Roughing the passer
+    {
+      id: 'rough-tight-noflag', type: 'roughingPasser', label: 'ROUGHING PASSER', tier: 'tight',
+      verdictOptions: ['FLAG: ROUGHING', 'NO FLAG'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 191, mode: 'legal' }
+    },
+    {
+      id: 'rough-standard-flag', type: 'roughingPasser', label: 'ROUGHING PASSER', tier: 'standard',
+      verdictOptions: ['FLAG: ROUGHING', 'NO FLAG'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 193, mode: 'late' }
+    },
+    {
+      id: 'rough-obvious-flag', type: 'roughingPasser', label: 'ROUGHING PASSER', tier: 'obvious',
+      verdictOptions: ['FLAG: ROUGHING', 'NO FLAG'], correctVerdict: 0,
+      isObvious: true, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.68,
+      replayLength: 1.8, params: { seed: 197, mode: 'obvious' }
+    },
+    // 10. Sideline recovery (loose ball)
+    {
+      id: 'recover-tight-oob', type: 'sidelineRecovery', label: 'SIDELINE RECOVERY', tier: 'tight',
+      verdictOptions: ['TURNOVER', 'OUT OF BOUNDS'], correctVerdict: 1,
+      isObvious: false, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.7,
+      replayLength: 1.8, params: { seed: 211, mode: 'oob' }
+    },
+    {
+      id: 'recover-standard-turnover', type: 'sidelineRecovery', label: 'SIDELINE RECOVERY', tier: 'standard',
+      verdictOptions: ['TURNOVER', 'OUT OF BOUNDS'], correctVerdict: 0,
+      isObvious: false, homeTeamFavored: true, duration: 3.5, keyMomentTime: 0.7,
+      replayLength: 1.8, params: { seed: 223, mode: 'turnover' }
+    },
+    {
+      id: 'recover-obvious-oob', type: 'sidelineRecovery', label: 'SIDELINE RECOVERY', tier: 'obvious',
+      verdictOptions: ['TURNOVER', 'OUT OF BOUNDS'], correctVerdict: 1,
+      isObvious: true, homeTeamFavored: false, duration: 3.5, keyMomentTime: 0.7,
+      replayLength: 1.8, params: { seed: 227, mode: 'obvious' }
+    }
+  ];
+
+  // Group the pool by play type. Every shift plays all 10 types exactly once, so
+  // no type can repeat back-to-back.
+  const PLAY_TYPES = [];
+  for (const p of PLAY_POOL) {
+    let t = PLAY_TYPES.find(x => x.type === p.type);
+    if (!t) { t = { type: p.type, label: p.label, verdictOptions: p.verdictOptions, variants: {} }; PLAY_TYPES.push(t); }
+    t.variants[p.tier] = p;
+  }
+
+  function buildShift() {
+    // Tier quotas: 3–4 tight borderline, 2–3 obvious traps, 3–5 standard
+    // borderline. Home-favored calls are balanced 4–6 against 4–6 away calls.
+    let chosen = null;
+    for (let attempt = 0; attempt < 1200 && !chosen; attempt++) {
+      const tightCount = 3 + Math.floor(Math.random() * 2);
+      const trapCount = 2 + Math.floor(Math.random() * 2);
+      const indices = shuffled(PLAY_TYPES.map((_, i) => i));
+      const tiers = new Array(PLAY_TYPES.length).fill('standard');
+      for (let i = 0; i < tightCount; i++) tiers[indices[i]] = 'tight';
+      for (let i = tightCount; i < tightCount + trapCount; i++) tiers[indices[i]] = 'obvious';
+      const picks = PLAY_TYPES.map((t, i) => t.variants[tiers[i]]);
+      const homeCount = picks.filter(p => p.homeTeamFavored).length;
+      if (homeCount < 4 || homeCount > 6) continue;
+      const arr = shuffled(picks);
+      // Never open a fresh shift on a trap play.
+      if (arr[0].isObvious) {
+        const j = arr.findIndex(p => !p.isObvious);
+        if (j > 0) { const tmp = arr[0]; arr[0] = arr[j]; arr[j] = tmp; }
+      }
+      let ok = true;
+      for (let i = 1; i < arr.length; i++) if (arr[i].type === arr[i - 1].type) { ok = false; break; }
+      if (ok) chosen = arr;
+    }
+    if (chosen) return chosen;
+    // Deterministic safe fallback: 4 tight, 2 obvious, 4 standard, 6 home / 4 away.
+    const fallbackTiers = {
+      sidelineCatch: 'tight', goalLineReach: 'tight', interception: 'tight', passInterference: 'tight',
+      fumble: 'obvious', sidelineRecovery: 'obvious',
+      holding: 'standard', stripSack: 'standard', puntAtOne: 'standard', roughingPasser: 'standard'
+    };
+    return PLAY_TYPES.map(t => t.variants[fallbackTiers[t.type]]);
+  }
+
+  // ===========================================================================
+  // DOM cache + game state
+  // ===========================================================================
+  const app = $('#app');
+  const stage = $('#stage');
+  const canvas = $('#gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const el = {
+    app, stage, canvas,
+    score: $('#score'), streakBadge: $('#streakBadge'), contextPill: $('#contextPill'),
+    heatMeter: $('#heatMeter'), heatFill: $('#heatFill'), heatPct: $('#heatPct'),
+    playLabel: $('#playLabel'), camPill: $('#camPill'), camLabel: $('#camLabel'), zoomChip: $('#zoomChip'),
+    feedback: $('#feedback'), feedbackKicker: $('#feedbackKicker'), feedbackTitle: $('#feedbackTitle'),
+    feedbackSub: $('#feedbackSub'), feedbackPts: $('#feedbackPts'),
+    clockFill: $('#clockFill'), liveDeck: $('#liveDeck'), replayDeck: $('#replayDeck'),
+    replayBtn: $('#replayBtn'), scrubber: $('#scrubber'), scrubFill: $('#scrubFill'),
+    scrubKey: $('#scrubKey'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
+    startBtn: $('#startBtn'), nextShiftBtn: $('#nextShiftBtn'),
+    introOverlay: $('#introOverlay'), riotOverlay: $('#riotOverlay'), summaryOverlay: $('#summaryOverlay'),
+    newsKicker: $('#newsKicker'), summaryHeadline: $('#summaryHeadline'), summarySub: $('#summarySub'),
+    newsStamp: $('#newsStamp'), summaryScore: $('#summaryScore'), summaryAccuracy: $('#summaryAccuracy'),
+    summaryPace: $('#summaryPace'), summaryNote: $('#summaryNote'), ratingRing: $('#ratingRing'),
+    summaryGrade: $('#summaryGrade'), summaryRating: $('#summaryRating')
+  };
+  const verdictButtons = $$('.verdict-btn');
+
+  const state = {
+    phase: 'intro',
+    plays: [], playIndex: 0, current: null, scenario: null,
+    score: 0, streak: 0, heat: 12, quarterSeconds: 42,
+    clockMax: 5, clock: 5, liveTime: 0, hitStop: 0, shake: 0,
+    replayProgress: 0, cameraMode: 0, zoom2x: false, zoomFocus: null,
+    results: [], lastOutcome: null, resolvedTimer: 0, resolvedKind: null, pendingRiot: false,
+    ambientDebris: [], debrisTimer: 0.65, debrisSeq: 1,
+    flagToss: null, riot: null
+  };
+
+  let previewScenario = null;
+  let scrubDragId = null;
+  const canvasPointer = { id: null, startX: 0, startY: 0, startProgress: 0, moved: false, mode: null, swipeFired: false };
+  let lastTap = { t: 0, x: 0, y: 0 };
+
+  // ===========================================================================
+  // HUD + controls
+  // ===========================================================================
+  function streakMultiplier(streak) {
+    return streak >= 5 ? 2 : streak >= 3 ? 1.5 : 1;
+  }
+
+  function clockMaxFor(heat) {
+    if (heat >= 70) return 4.0;
+    if (heat >= 40) return 4.5;
+    return 5.0;
+  }
+
+  function syncCrowd() { Sound.setCrowd(state.heat, state.phase); }
+
+  function setPhase(phase) {
+    state.phase = phase;
+    app.dataset.phase = phase;
+    const replaying = phase === 'replay';
+    el.camPill.classList.toggle('is-visible', replaying);
+    el.zoomChip.classList.toggle('is-visible', replaying && state.zoom2x);
+    syncCrowd();
+  }
+
+  function updateScoreUI(opts = {}) {
+    const { scoreBump = false, streakChange = 0 } = opts;
+    el.score.textContent = formatScore(state.score);
+    if (scoreBump) {
+      el.score.classList.remove('bump');
+      void el.score.offsetWidth;
+      el.score.classList.add('bump');
+    }
+    const mult = streakMultiplier(state.streak);
+    el.streakBadge.textContent = `×${mult.toFixed(1)}`;
+    el.streakBadge.classList.toggle('tier-1', mult === 1.5);
+    el.streakBadge.classList.toggle('tier-2', mult === 2);
+    el.streakBadge.title = state.streak >= 3
+      ? `Streak ${state.streak} · ${mult.toFixed(1)}× points`
+      : 'Streak multiplier: 1.5× at 3, 2.0× at 5';
+    if (streakChange !== 0) {
+      const cls = streakChange > 0 ? 'bump' : 'drop';
+      el.streakBadge.classList.remove('bump', 'drop');
+      void el.streakBadge.offsetWidth;
+      el.streakBadge.classList.add(cls);
+    }
+  }
+
+  function updateHeatUI() {
+    const shown = Math.round(clamp(state.heat, 0, 100));
+    el.heatFill.style.width = `${shown}%`;
+    el.heatMeter.dataset.level = shown >= 75 ? 'hot' : shown >= 40 ? 'warm' : 'cool';
+    el.heatMeter.classList.toggle('is-hot', shown >= 75);
+    el.heatPct.textContent = `${shown}%`;
+    const track = el.heatMeter.querySelector('.heat-track');
+    if (track) track.setAttribute('aria-valuenow', String(shown));
+  }
+
+  function setHeat(value) {
+    state.heat = clamp(value, 0, 100);
+    updateHeatUI();
+    syncCrowd();
+  }
+
+  function updateContextPill() {
+    const n = state.plays.length || 10;
+    el.contextPill.textContent = `PLAY ${state.playIndex + 1}/${n} · Q4 ${formatClock(state.quarterSeconds)}`;
+  }
+
+  function updateVerdictLabels() {
+    if (!state.current) return;
+    const [a, b] = state.current.verdictOptions;
+    for (const btn of verdictButtons) {
+      const label = btn.querySelector('.verdict-main');
+      if (!label) continue;
+      const text = btn.dataset.verdict === '0' ? a : b;
+      label.textContent = text;
+      const longest = Math.max(...text.split(/\s+/).map(w => w.length));
+      label.classList.toggle('len-8', longest >= 8 && longest < 10);
+      label.classList.toggle('len-10', longest >= 10 && longest < 12);
+      label.classList.toggle('len-12', longest >= 12);
+    }
+  }
+
+  function setDeck(name) {
+    el.liveDeck.hidden = name !== 'live';
+    el.replayDeck.hidden = name !== 'replay';
+  }
+
+  function flashPlayLabel(text) {
+    el.playLabel.textContent = text;
+    el.playLabel.classList.remove('show');
+    void el.playLabel.offsetWidth;
+    el.playLabel.classList.add('show');
+  }
+
+  function updateClockUI() {
+    const ratio = clamp(state.clock / state.clockMax, 0, 1);
+    el.clockFill.style.transform = `scaleX(${ratio})`;
+    el.clockFill.classList.toggle('is-low', ratio <= 0.46 && ratio > 0.22);
+    el.clockFill.classList.toggle('is-critical', ratio <= 0.22);
+  }
+
+  function updateCamPill() {
+    if (!state.scenario) { el.camLabel.textContent = 'CAM 1 · WIDE'; return; }
+    const cam = state.scenario.cameras[state.cameraMode];
+    el.camLabel.textContent = `CAM ${state.cameraMode + 1} · ${cam.name}`;
+  }
+
+  function updateZoomChip() {
+    el.zoomChip.classList.toggle('is-visible', state.phase === 'replay' && state.zoom2x);
+  }
+
+  function hideFeedback() {
+    el.feedback.classList.remove('show');
+  }
+
+  // Penalty flag toss: flies from the official's side onto the turf near the
+  // decisive spot, then shows brief confirmation and pick-up feedback.
+  function triggerFlagToss(sc) {
+    const ks = sc.sample(sc.keyTime);
+    let tx, ty;
+    if (sc.flagSpot) { tx = sc.flagSpot.x; ty = sc.flagSpot.y; }
+    else if (ks.ball && (ks.ball.z || 0) < 1.4) { tx = ks.ball.x; ty = ks.ball.y + 0.5; }
+    else { const p = ks.players[0]; tx = p.x; ty = p.y + 0.6; }
+    state.flagToss = { t: 0, tx, ty };
+  }
+
+  function showFeedback(o) {
+    el.feedback.dataset.kind = o.kind;
+    el.feedbackKicker.textContent = o.kicker;
+    el.feedbackTitle.textContent = o.title;
+    el.feedbackSub.textContent = o.sub;
+    el.feedbackPts.textContent = formatSigned(o.points);
+    el.feedbackPts.className = `feedback-pts ${o.points > 0 ? 'pos' : o.points < 0 ? 'neg' : ''}`;
+    el.feedback.classList.add('show');
+  }
+
+  // ===========================================================================
+  // Replay UI + camera controls
+  // ===========================================================================
+  function updateReplayUI() {
+    if (!state.scenario) return;
+    const sc = state.scenario;
+    const p = clamp(state.replayProgress, 0, 1);
+    el.scrubFill.style.width = `${p * 100}%`;
+    const w = el.scrubber.clientWidth;
+    const usable = Math.max(0, w - 22);
+    el.scrubThumb.style.left = `${11 + p * usable}px`;
+    const t = sc.replayStart + p * (sc.replayEnd - sc.replayStart);
+    el.scrubReadout.textContent = `${t.toFixed(2)}s`;
+    el.scrubber.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+    const kp = clamp((sc.keyTime - sc.replayStart) / (sc.replayEnd - sc.replayStart), 0, 1);
+    el.scrubKey.style.left = `${kp * 100}%`;
+  }
+
+  function setReplayProgress(p) {
+    if (!state.scenario) return;
+    state.replayProgress = clamp(p, 0, 1);
+    const sc = state.scenario;
+    state.liveTime = sc.replayStart + state.replayProgress * (sc.replayEnd - sc.replayStart);
+    updateReplayUI();
+  }
+
+  function scrubProgressFromClientX(clientX) {
+    const rect = el.scrubber.getBoundingClientRect();
+    return clamp((clientX - rect.left - 11) / Math.max(1, rect.width - 22), 0, 1);
+  }
+
+  function enterReplay() {
+    if (state.phase !== 'live' || !state.scenario) return;
+    state.replayProgress = 0;
+    state.cameraMode = 0;
+    state.zoom2x = false;
+    state.zoomFocus = null;
+    state.hitStop = 0;
+    state.shake = 0;
+    state.flagToss = null;
+    state.liveTime = state.scenario.replayStart;
+    el.liveDeck.hidden = true;
+    el.replayDeck.hidden = false;
+    hideFeedback();
+    updateCamPill();
+    setPhase('replay');
+    updateReplayUI();
+    Sound.shutter();
+  }
+
+  function toggleCamera() {
+    if (state.phase !== 'replay' || !state.scenario) return;
+    state.cameraMode = 1 - state.cameraMode;
+    state.zoom2x = false;
+    state.zoomFocus = null;
+    updateCamPill();
+    updateZoomChip();
+    Sound.camClick(state.cameraMode === 1);
+  }
+
+  function screenToBaseWorld(sx, sy) {
+    const sc = state.scenario;
+    const base = sc.cameras[state.cameraMode];
+    const scale = view.w * base.zoom / BASE_VIEW_WIDTH;
+    return {
+      x: base.x + (sx - view.w / 2) / scale,
+      y: base.y + (sy - view.h / 2) / scale
+    };
+  }
+
+  function toggleZoomAt(sx, sy) {
+    if (state.phase !== 'replay' || !state.scenario) return;
+    if (state.zoom2x) {
+      state.zoom2x = false;
+      state.zoomFocus = null;
+      Sound.camClick(false);
+    } else {
+      state.zoomFocus = screenToBaseWorld(sx, sy);
+      state.zoom2x = true;
+      Sound.camClick(true);
+    }
+    updateZoomChip();
+  }
+
+  // ===========================================================================
+  // Play flow
+  // ===========================================================================
+  function loadPlay(index) {
+    state.playIndex = index;
+    state.current = state.plays[index];
+    state.scenario = SCENARIOS[state.current.type].build(state.current);
+    state.quarterSeconds = Math.max(0, 42 - index * 3);
+    state.clockMax = clockMaxFor(state.heat);
+    state.clock = state.clockMax;
+    state.liveTime = 0;
+    state.hitStop = 0;
+    state.shake = 0;
+    state.replayProgress = 0;
+    state.cameraMode = 0;
+    state.zoom2x = false;
+    state.zoomFocus = null;
+    state.resolvedTimer = 0;
+    state.resolvedKind = null;
+    state.pendingRiot = false;
+    state.lastOutcome = null;
+    state.ambientDebris = [];
+    state.debrisTimer = 0.65;
+    state.flagToss = null;
+
+    hideFeedback();
+    updateContextPill();
+    updateVerdictLabels();
+    updateCamPill();
+    updateClockUI();
+    updateReplayUI();
+    setDeck('live');
+    setPhase('live');
+    flashPlayLabel(state.current.label);
+  }
+
+  function startShift() {
+    Sound.init();
+    Sound.resume();
+    state.plays = buildShift();
+    state.playIndex = 0;
+    state.score = 0;
+    state.streak = 0;
+    state.heat = 12;
+    state.results = [];
+    state.lastOutcome = null;
+    state.pendingRiot = false;
+    state.ambientDebris = [];
+    state.debrisTimer = 0.65;
+    state.riot = null;
+    state.flagToss = null;
+    state.shake = 0;
+    state.zoom2x = false;
+    state.zoomFocus = null;
+    el.introOverlay.hidden = true;
+    el.summaryOverlay.hidden = true;
+    el.riotOverlay.hidden = true;
+    hideFeedback();
+    updateScoreUI();
+    updateHeatUI();
+    loadPlay(0);
+  }
+
+  // ===========================================================================
+  // Scoring + outcome rules
+  //   Live correct ............ +300 × streak, Heat −10
+  //   Replay correct .......... +150 × streak, Heat −5   (borderline only)
+  //   Replay on obvious ....... −100, pace break (streak reset), Heat +15
+  //   Live wrong / no call .... −250, streak reset, Heat +30 against home / +15 for home
+  //   Replay wrong ............ −400, streak reset, Heat +40
+  // ===========================================================================
+  function resolveCall(choice, opts = {}) {
+    if (state.phase !== 'live' && state.phase !== 'replay') return;
+    if (!state.current || !state.scenario) return;
+    const timedOut = !!opts.timedOut;
+    const phaseAtCall = state.phase;
+    const mode = phaseAtCall === 'replay' ? 'replay' : 'live';
+    const play = state.current;
+    const chosen = timedOut ? null : choice;
+    const correct = !timedOut && chosen === play.correctVerdict;
+    const prevStreak = state.streak, prevHeat = state.heat;
+    const elapsed = state.clockMax - state.clock;
+    const speedScore = clamp(100 - 30 * clamp(elapsed / state.clockMax, 0, 1), 0, 100);
+
+    let kind, scoreDelta = 0, heatDelta = 0, pace = 0;
+    let newStreak = prevStreak;
+
+    if (mode === 'replay' && play.isObvious) {
+      kind = 'unnecessary';
+      scoreDelta = -100; heatDelta = 15; newStreak = 0; pace = 10;
+    } else if (mode === 'replay') {
+      if (correct) {
+        kind = 'correct';
+        newStreak = prevStreak + 1;
+        scoreDelta = Math.round(150 * streakMultiplier(newStreak));
+        heatDelta = -5; pace = 64;
+      } else {
+        kind = 'wrong';
+        newStreak = 0; scoreDelta = -400; heatDelta = 40; pace = 54;
+      }
+    } else if (correct) {
+      kind = 'correct';
+      newStreak = prevStreak + 1;
+      scoreDelta = Math.round(300 * streakMultiplier(newStreak));
+      heatDelta = -10; pace = speedScore;
+    } else {
+      kind = timedOut ? 'timeout' : 'wrong';
+      newStreak = 0; scoreDelta = -250; pace = timedOut ? 0 : speedScore;
+      heatDelta = play.homeTeamFavored ? 30 : 15;
+    }
+
+    const newHeat = clamp(prevHeat + heatDelta, 0, 100);
+    state.score += scoreDelta;
+    state.streak = newStreak;
+    const outcome = {
+      playId: play.id, type: play.type, mode, kind, timedOut,
+      choice: chosen, correctVerdict: play.correctVerdict, isCorrect: correct,
+      scoreDelta, heatDelta, pace, streakAfter: newStreak, homeTeamFavored: play.homeTeamFavored
+    };
+    state.results.push(outcome);
+    state.lastOutcome = outcome;
+
+    setHeat(newHeat);
+    updateScoreUI({ scoreBump: true, streakChange: newStreak - prevStreak });
+
+    const correctLabel = play.verdictOptions[play.correctVerdict];
+    const chosenLabel = chosen == null ? 'NO CALL' : play.verdictOptions[chosen];
+    const mult = streakMultiplier(newStreak);
+    let kicker = '', title = '', sub = '';
+    const heatText = `Heat ${heatDelta >= 0 ? '+' : '−'}${Math.abs(heatDelta)}%`;
+    if (kind === 'correct') {
+      if (mode === 'replay') {
+        kicker = 'REPLAY CONFIRMED';
+        sub = `${heatText} · Streak ${newStreak}`;
+      } else {
+        kicker = newStreak >= 3 ? `INSTANT CALL · STREAK ×${mult.toFixed(1)}` : 'INSTANT CALL';
+        sub = `${heatText} · Streak ${newStreak}`;
+      }
+      title = chosenLabel;
+    } else if (kind === 'unnecessary') {
+      kicker = 'OBVIOUS PLAY · REPLAY';
+      title = 'UNNECESSARY REPLAY';
+      sub = `Correct ruling: ${correctLabel} · ${heatText}`;
+    } else if (kind === 'timeout') {
+      kicker = 'CLOCK EXPIRED · NO CALL';
+      title = 'TOO LATE';
+      sub = `Correct ruling: ${correctLabel} · ${heatText}`;
+    } else {
+      kicker = mode === 'replay' ? 'REPLAY REVIEW · MISSED' : 'INSTANT CALL · MISSED';
+      title = 'WRONG CALL';
+      sub = `Correct ruling: ${correctLabel} · ${heatText}`;
+    }
+
+    state.hitStop = 0;
+    state.shake = newHeat >= 100 ? 1.35 : 0.95;
+    state.flagToss = null;
+    if (chosen != null && /^FLAG:/.test(play.verdictOptions[chosen])) triggerFlagToss(state.scenario);
+    setDeck(mode === 'replay' ? 'replay' : 'live');
+    setPhase('resolved');
+    showFeedback({ kind, kicker, title, sub, points: scoreDelta });
+
+    if (newHeat >= 100) state.resolvedTimer = 0.95;
+    else state.resolvedTimer = kind === 'correct' ? 1.55 : 1.8;
+    state.resolvedKind = kind;
+    state.pendingRiot = newHeat >= 100;
+
+    Sound.whistle();
+    if (kind === 'correct') Sound.confirm(0.11);
+    else Sound.buzz(0.05);
+  }
+
+  // ===========================================================================
+  // Crowd trouble: ambient debris and the 100% Bottlegate field storm
+  // ===========================================================================
+  function spawnAmbientDebris() {
+    const fromLeft = Math.random() < 0.5;
+    const dur = 0.72 + Math.random() * 0.3;
+    const d = {
+      id: state.debrisSeq++,
+      kind: Math.random() < 0.58 ? 'bottle' : 'cup',
+      nx0: fromLeft ? -0.09 : 1.09,
+      ny0: 0.08 + Math.random() * 0.36,
+      nx1: fromLeft ? 0.03 + Math.random() * 0.19 : 0.78 + Math.random() * 0.19,
+      ny1: 0.56 + Math.random() * 0.28,
+      age: 0, dur, peak: 70 + Math.random() * 100,
+      rot: Math.random() * TAU, spin: (Math.random() < 0.5 ? -1 : 1) * (4.5 + Math.random() * 5),
+      scale: 0.82 + Math.random() * 0.38, bounceH: 10 + Math.random() * 16, life: dur + 2.3
+    };
+    state.ambientDebris.push(d);
+    if (state.ambientDebris.length > 6) state.ambientDebris.shift();
+  }
+
+  function updateAmbientDebris(dt, allowSpawn) {
+    const liveish = state.phase === 'live' || state.phase === 'resolved';
+    if (allowSpawn && liveish && state.heat >= 75) {
+      state.debrisTimer -= dt;
+      if (state.debrisTimer <= 0) {
+        spawnAmbientDebris();
+        const h = clamp((state.heat - 75) / 25, 0, 1);
+        state.debrisTimer = lerp(1.55, 0.7, h) + Math.random() * 0.35;
+      }
+    }
+    for (let i = state.ambientDebris.length - 1; i >= 0; i--) {
+      const d = state.ambientDebris[i];
+      const prev = d.age;
+      d.age += dt;
+      if (prev < d.dur && d.age >= d.dur) {
+        Sound.thud(0.055);
+        state.shake = Math.max(state.shake, 0.45);
+      }
+      if (d.age > d.life) state.ambientDebris.splice(i, 1);
+    }
+  }
+
+  function createRiotStorm() {
+    const rnd = seeded(9001);
+    const debris = [];
+    const total = 30;
+    for (let i = 0; i < total; i++) {
+      const fromLeft = i % 2 === 0;
+      const delay = (i < 14 ? i * 0.055 : 0.55 + (i - 14) * 0.075) + rnd() * 0.08;
+      const dur = 0.58 + rnd() * 0.58;
+      debris.push({
+        kind: i % 3 === 1 ? 'cup' : 'bottle',
+        nx0: fromLeft ? -0.12 - rnd() * 0.1 : 1.12 + rnd() * 0.1,
+        ny0: 0.06 + rnd() * 0.5,
+        nx1: 0.07 + rnd() * 0.86,
+        ny1: 0.4 + rnd() * 0.44,
+        delay, dur, peak: 95 + rnd() * 170,
+        rot: rnd() * TAU, spin: (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 7),
+        scale: 0.95 + rnd() * 0.62, bounceH: 14 + rnd() * 18, life: dur + 4
+      });
+    }
+    const rushers = [];
+    for (let i = 0; i < 8; i++) {
+      const fromLeft = i % 2 === 0;
+      // Fans pour in from both corners and fan out toward the edges so their
+      // silhouettes stay readable around the storm headline.
+      const nx1 = clamp(fromLeft ? 0.12 + rnd() * 0.38 : 0.88 - rnd() * 0.38, 0.08, 0.92);
+      rushers.push({
+        nx0: fromLeft ? -0.18 - rnd() * 0.14 : 1.18 + rnd() * 0.14,
+        ny0: 0.72 + rnd() * 0.26,
+        nx1, ny1: 0.56 + rnd() * 0.25,
+        dir: fromLeft ? 1 : -1, delay: 0.04 + rnd() * 0.5,
+        dur: 1.15 + rnd() * 0.75, scale: 0.72 + rnd() * 0.6, phase: rnd() * TAU
+      });
+    }
+    return { t: 0, debris, rushers };
+  }
+
+  function startRiot() {
+    state.pendingRiot = false;
+    hideFeedback();
+    state.ambientDebris = [];
+    state.riot = createRiotStorm();
+    el.liveDeck.hidden = true;
+    el.replayDeck.hidden = true;
+    el.riotOverlay.hidden = true;
+    void el.riotOverlay.offsetWidth;
+    el.riotOverlay.hidden = false;
+    state.heat = 100;
+    updateHeatUI();
+    setPhase('riot');
+    state.shake = 0;
+    Sound.riotSurge();
+  }
+
+  function updateRiot(dt) {
+    const r = state.riot;
+    if (!r) return;
+    const prev = r.t;
+    r.t += dt;
+    let landed = 0;
+    for (const d of r.debris) {
+      const lt = d.delay + d.dur;
+      if (prev < lt && r.t >= lt) landed++;
+    }
+    if (landed > 0) Sound.thud(0.08);
+    if (r.t >= 4.7) {
+      el.riotOverlay.hidden = true;
+      showSummary(true);
+    }
+  }
+
+  // ===========================================================================
+  // End-of-shift summary
+  // ===========================================================================
+  function showSummary(isRiot) {
+    hideFeedback();
+    el.riotOverlay.hidden = true;
+    state.ambientDebris = [];
+    state.riot = null;
+
+    const results = state.results;
+    const n = results.length;
+    const correctCount = results.filter(r => r.isCorrect).length;
+    const accuracy = n ? (correctCount / n) * 100 : 0;
+    const pace = n ? results.reduce((sum, r) => sum + r.pace, 0) / n : 0;
+    const riotPenalty = isRiot ? 25 : 0;
+    const composite = Math.round(clamp(accuracy * 0.7 + pace * 0.3 - riotPenalty, 0, 100));
+    const letter = composite >= 95 ? 'A+' : composite >= 88 ? 'A' : composite >= 80 ? 'B' : composite >= 70 ? 'C' : composite >= 60 ? 'D' : 'F';
+
+    let kicker, headline, sub, note;
+    if (isRiot) {
+      kicker = 'BOTTLEGATE · SHIFT ENDED EARLY';
+      headline = 'CREW ESCORTED OFF TURF';
+      sub = 'Bottles rained down and the crowd stormed the field. The league ended the shift and docked the crew 25 rating points.';
+      note = 'Shift ended early · Composite = accuracy × 70% + pace × 30% − 25.';
+    } else {
+      const news = {
+        'A+': ['A PERFECT NIGHT UNDER THE LIGHTS', 'Every ruling held up when the lights were brightest.'],
+        'A': ['CREW HOLDS ITS NERVE', 'The crew kept control of a tense fourth quarter.'],
+        'B': ['CREW SURVIVES THE SHIFT', 'A few wobbles, but the final whistle brings relief.'],
+        'C': ['CREW ESCAPES WITH A SHADOW', 'The league will want a closer look at this tape.'],
+        'D': ['CREW ESCAPES THE SHIFT', 'Missed calls piled up faster than the crew could answer.'],
+        'F': ['CREW LOSES THE LOCKER ROOM', 'A rough night on the turf, and the crowd let them hear it.']
+      };
+      kicker = 'FINAL WHISTLE';
+      headline = news[letter][0];
+      sub = news[letter][1];
+      note = 'Composite = accuracy × 70% + pace × 30%.';
+    }
+
+    el.newsKicker.textContent = kicker;
+    el.summaryHeadline.textContent = headline;
+    el.summarySub.textContent = sub;
+    el.summaryNote.textContent = note;
+    el.newsStamp.hidden = !isRiot;
+    el.summaryScore.textContent = formatScore(state.score);
+    el.summaryScore.classList.toggle('neg', state.score < 0);
+    el.summaryAccuracy.textContent = `${Math.round(accuracy)}%`;
+    el.summaryPace.textContent = String(Math.round(pace));
+    el.summaryRating.textContent = String(composite);
+    el.summaryGrade.textContent = letter;
+    el.ratingRing.style.setProperty('--rating', String(composite));
+
+    el.liveDeck.hidden = true;
+    el.replayDeck.hidden = true;
+    el.summaryOverlay.hidden = false;
+    setPhase('summary');
+  }
+
+  // ===========================================================================
+  // Frame update
+  // ===========================================================================
+  function updateLive(dt) {
+    const sc = state.scenario, dur = state.current.duration;
+    state.clock -= dt;
+    if (state.clock <= 0) {
+      state.clock = 0;
+      updateClockUI();
+      resolveCall(null, { timedOut: true });
+      return;
+    }
+    const prevT = state.liveTime;
+    if (state.hitStop > 0) {
+      state.hitStop = Math.max(0, state.hitStop - dt);
+    } else {
+      const nextT = Math.min(dur, prevT + dt);
+      const hit = sc.hitTimes.find(h => h > prevT + 1e-5 && h <= nextT + 1e-5);
+      if (hit !== undefined && prevT < dur) {
+        state.liveTime = hit;
+        state.hitStop = 0.085;
+        state.shake = Math.max(state.shake, 0.95);
+      } else {
+        state.liveTime = nextT;
+      }
+    }
+    state.shake = Math.max(0, state.shake - dt * 3.2);
+    updateClockUI();
+  }
+
+  function update(dt) {
+    if (state.phase === 'live') {
+      updateAmbientDebris(dt, true);
+      updateLive(dt);
+    } else if (state.phase === 'replay') {
+      updateAmbientDebris(dt, false);
+      state.shake = Math.max(0, state.shake - dt * 4);
+    } else if (state.phase === 'resolved') {
+      updateAmbientDebris(dt, true);
+      state.shake = Math.max(0, state.shake - dt * 2.5);
+      if (state.flagToss) state.flagToss.t += dt;
+      state.resolvedTimer -= dt;
+      if (state.resolvedTimer <= 0) {
+        if (state.pendingRiot) {
+          startRiot();
+        } else if (state.playIndex >= state.plays.length - 1) {
+          showSummary(false);
+        } else {
+          loadPlay(state.playIndex + 1);
+        }
+      }
+    } else if (state.phase === 'riot') {
+      updateRiot(dt);
+    }
+  }
+
+  // ===========================================================================
+  // Input bindings
+  // ===========================================================================
+  el.startBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(); });
+  el.nextShiftBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(); });
+  el.replayBtn.addEventListener('click', enterReplay);
+  el.camPill.addEventListener('click', toggleCamera);
+
+  for (const btn of verdictButtons) {
+    btn.addEventListener('click', () => {
+      if (state.phase !== 'live' && state.phase !== 'replay') return;
+      resolveCall(Number(btn.dataset.verdict));
+    });
+  }
+
+  // Scrubber drag (click + drag anywhere along the bar).
+  el.scrubber.addEventListener('pointerdown', (e) => {
+    if (state.phase !== 'replay') return;
+    e.preventDefault();
+    scrubDragId = e.pointerId;
+    try { el.scrubber.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    el.scrubber.classList.add('is-dragging');
+    setReplayProgress(scrubProgressFromClientX(e.clientX));
+  });
+  el.scrubber.addEventListener('pointermove', (e) => {
+    if (scrubDragId !== e.pointerId) return;
+    setReplayProgress(scrubProgressFromClientX(e.clientX));
+  });
+  const endScrubDrag = (e) => {
+    if (scrubDragId !== e.pointerId) return;
+    scrubDragId = null;
+    el.scrubber.classList.remove('is-dragging');
+  };
+  el.scrubber.addEventListener('pointerup', endScrubDrag);
+  el.scrubber.addEventListener('pointercancel', endScrubDrag);
+  el.scrubber.addEventListener('lostpointercapture', () => { scrubDragId = null; el.scrubber.classList.remove('is-dragging'); });
+
+  // Canvas gestures: swipe up for replay, drag to scrub, double-tap for 2× zoom.
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.phase !== 'live' && state.phase !== 'replay') return;
+    if (e.button !== undefined && e.button !== 0) return;
+    canvasPointer.id = e.pointerId;
+    canvasPointer.startX = e.clientX;
+    canvasPointer.startY = e.clientY;
+    canvasPointer.startProgress = state.replayProgress;
+    canvasPointer.moved = false;
+    canvasPointer.mode = state.phase;
+    canvasPointer.swipeFired = false;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (canvasPointer.id !== e.pointerId) return;
+    const dx = e.clientX - canvasPointer.startX;
+    const dy = e.clientY - canvasPointer.startY;
+    if (!canvasPointer.moved && Math.hypot(dx, dy) > 7) canvasPointer.moved = true;
+    if (canvasPointer.mode === 'live') {
+      if (!canvasPointer.swipeFired && dy < -38 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        canvasPointer.swipeFired = true;
+        enterReplay();
+      }
+    } else if (canvasPointer.mode === 'replay' && state.phase === 'replay' && canvasPointer.moved) {
+      const rect = canvas.getBoundingClientRect();
+      setReplayProgress(canvasPointer.startProgress + dx / Math.max(1, rect.width * 0.82));
+    }
+  });
+  function endCanvasPointer(e) {
+    if (canvasPointer.id !== e.pointerId) return;
+    const wasMoved = canvasPointer.moved;
+    const modeAtDown = canvasPointer.mode;
+    const swipeFired = canvasPointer.swipeFired;
+    canvasPointer.id = null;
+    if (modeAtDown === 'replay' && !wasMoved && !swipeFired && state.phase === 'replay') {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const now = performance.now();
+      if (now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 32) {
+        lastTap = { t: 0, x: 0, y: 0 };
+        toggleZoomAt(x, y);
+      } else {
+        lastTap = { t: now, x: e.clientX, y: e.clientY };
+      }
+    } else if (modeAtDown === 'live') {
+      lastTap = { t: 0, x: 0, y: 0 };
+    }
+  }
+  canvas.addEventListener('pointerup', endCanvasPointer);
+  canvas.addEventListener('pointercancel', (e) => {
+    if (canvasPointer.id === e.pointerId) canvasPointer.id = null;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    if (state.phase === 'live') {
+      if (e.key === '1') resolveCall(0);
+      else if (e.key === '2') resolveCall(1);
+      else if (e.key === 'r' || e.key === 'R' || e.key === 'ArrowUp') {
+        if (e.key === 'ArrowUp') e.preventDefault();
+        enterReplay();
+      }
+    } else if (state.phase === 'replay') {
+      if (e.key === '1') resolveCall(0);
+      else if (e.key === '2') resolveCall(1);
+      else if (e.key === 'c' || e.key === 'C') toggleCamera();
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        setReplayProgress(state.replayProgress + (e.key === 'ArrowRight' ? 0.01 : -0.01));
+      }
+    }
+  });
+
+  // ===========================================================================
+  // Canvas renderer — world, field, players, ball
+  // ===========================================================================
+  const view = { w: 0, h: 0, dpr: 1 };
+
+  function resizeCanvas() {
+    const rect = stage.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    view.w = w; view.h = h; view.dpr = dpr;
+    const pw = Math.max(1, Math.round(w * dpr));
+    const ph = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    if (state.phase === 'replay') updateReplayUI();
+  }
+
+  function rr(c, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  const TURF_TUFTS = (() => {
+    const rnd = seeded(31415);
+    const arr = [];
+    for (let i = 0; i < 260; i++) {
+      let x = 82 + rnd() * 27, y = 31 + rnd() * 22;
+      if (x > 100) x = 100 + rnd() * 9.6;
+      arr.push({ x, y, len: 0.1 + rnd() * 0.22, a: rnd() * TAU, light: rnd() < 0.55, alpha: 0.025 + rnd() * 0.035 });
+    }
+    return arr;
+  })();
+
+  function drawPylon(c, x, y) {
+    c.save();
+    c.translate(x, y);
+    c.fillStyle = 'rgba(0,0,0,.38)';
+    c.beginPath(); c.ellipse(0.2, 0.25, 0.44, 0.25, 0, 0, TAU); c.fill();
+    rr(c, -0.4, -0.4, 0.8, 0.8, 0.13);
+    c.fillStyle = '#F5F2E8'; c.fill();
+    c.strokeStyle = 'rgba(8,10,9,.55)'; c.lineWidth = 0.045; c.stroke();
+    rr(c, -0.28, -0.28, 0.56, 0.56, 0.1);
+    c.fillStyle = '#FF6A1A'; c.fill();
+    rr(c, -0.2, -0.2, 0.2, 0.4, 0.06);
+    c.fillStyle = 'rgba(255,255,255,.32)'; c.fill();
+    c.strokeStyle = 'rgba(120,39,4,.8)'; c.lineWidth = 0.055; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-0.18, 0.21); c.lineTo(0.2, 0.21); c.stroke();
+    c.restore();
+  }
+
+  function drawField(c, frame, now) {
+    // Turf base + five-yard mowing bands
+    c.fillStyle = '#1B6A45';
+    c.fillRect(-30, -20, FIELD.goalX + 30, FIELD.sidelineY + 20);
+    for (let x = 0; x < FIELD.goalX; x += 5) {
+      c.fillStyle = ((x / 5) % 2 === 0) ? '#1C6C46' : '#17603D';
+      c.fillRect(x, -20, 5, FIELD.sidelineY + 20);
+    }
+    // Soft stadium light falling across the turf
+    const light = c.createLinearGradient(0, 25, 0, FIELD.sidelineY + 8);
+    light.addColorStop(0, 'rgba(255,255,255,.05)');
+    light.addColorStop(0.52, 'rgba(0,0,0,0)');
+    light.addColorStop(1, 'rgba(0,0,0,.2)');
+    c.fillStyle = light;
+    c.fillRect(-30, -20, FIELD.goalX + 30, FIELD.sidelineY + 20);
+
+    // End zone
+    c.save();
+    c.beginPath(); c.rect(FIELD.goalX, -20, FIELD.endX - FIELD.goalX, FIELD.sidelineY + 20); c.clip();
+    c.fillStyle = '#0B3424';
+    c.fillRect(FIELD.goalX, -20, FIELD.endX - FIELD.goalX, FIELD.sidelineY + 20);
+    c.strokeStyle = 'rgba(255,255,255,.034)'; c.lineWidth = 0.42;
+    for (let d = -34; d < 120; d += 2.5) {
+      c.beginPath(); c.moveTo(d, -20); c.lineTo(d + 62, 42); c.stroke();
+    }
+    c.save();
+    c.translate(105.1, 45.1); c.rotate(Math.PI / 2); c.scale(0.01, 0.01);
+    c.font = '900 255px "Arial Narrow", Arial, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = 'rgba(255,255,255,.105)';
+    c.fillText('END ZONE', 0, 0);
+    c.restore();
+    c.restore();
+
+    // Turf texture flecks
+    for (const t of TURF_TUFTS) {
+      c.strokeStyle = t.light ? `rgba(255,255,255,${t.alpha})` : `rgba(0,0,0,${t.alpha + 0.02})`;
+      c.lineWidth = 0.028;
+      c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(t.x + Math.cos(t.a) * t.len, t.y + Math.sin(t.a) * t.len); c.stroke();
+    }
+
+    // Yard lines (every five yards, majors brighter)
+    c.lineCap = 'butt';
+    for (let x = 5; x < 100; x += 5) {
+      const major = x % 10 === 0;
+      c.strokeStyle = major ? 'rgba(255,255,255,.62)' : 'rgba(255,255,255,.36)';
+      c.lineWidth = major ? 0.15 : 0.11;
+      c.beginPath(); c.moveTo(x, -20); c.lineTo(x, FIELD.sidelineY); c.stroke();
+    }
+    // Inbound hash ticks
+    c.strokeStyle = 'rgba(255,255,255,.48)'; c.lineWidth = 0.1;
+    for (let x = 87; x < 100; x++) {
+      if (x % 5 === 0) continue;
+      for (const hy of [FIELD.hashA, FIELD.hashB]) {
+        c.beginPath(); c.moveTo(x, hy - 0.36); c.lineTo(x, hy + 0.36); c.stroke();
+      }
+    }
+    // Painted yard number at the 10-yard line
+    c.save();
+    c.translate(90.0, 42.6); c.rotate(Math.PI / 2); c.scale(0.01, 0.01);
+    c.font = '900 245px "Arial Narrow", Arial, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = 'rgba(255,255,255,.42)';
+    c.fillText('10', 0, 0);
+    c.restore();
+
+        // Sideline + end-zone boundaries (clean, high contrast)
+    c.strokeStyle = 'rgba(255,255,255,.97)';
+    c.lineWidth = 0.24;
+    c.beginPath(); c.moveTo(FIELD.goalX, -20); c.lineTo(FIELD.goalX, FIELD.sidelineY); c.stroke();
+    c.beginPath(); c.moveTo(FIELD.endX, -20); c.lineTo(FIELD.endX, FIELD.sidelineY + 0.02); c.stroke();
+    c.beginPath(); c.moveTo(-30, FIELD.sidelineY); c.lineTo(FIELD.endX, FIELD.sidelineY); c.stroke();
+
+    // Pylon marks the goal-line / sideline corner
+    drawPylon(c, FIELD.goalX + 0.27, FIELD.sidelineY + 0.09);
+  }
+
+  function drawMarks(c, marks) {
+    if (!marks || !marks.length) return;
+    for (const m of marks) {
+      c.save();
+      c.translate(m.x, m.y); c.rotate(m.rot || 0); c.globalAlpha = m.strength ?? 1;
+      // Torn-up turf: dark divot, scraped root zone, pale cleat streaks.
+      c.fillStyle = 'rgba(3,14,8,.62)';
+      c.beginPath(); c.ellipse(0, 0, m.rx, m.ry, 0, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(10,35,21,.75)'; c.lineWidth = 0.055;
+      c.beginPath(); c.ellipse(0, 0, m.rx, m.ry, 0, 0, TAU); c.stroke();
+      c.fillStyle = 'rgba(134,165,108,.42)';
+      c.beginPath(); c.ellipse(-m.rx * 0.12, -m.ry * 0.08, m.rx * 0.68, m.ry * 0.55, 0, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(236,230,208,.55)'; c.lineWidth = 0.05; c.lineCap = 'round';
+      for (const k of [-0.34, 0.02, 0.36]) {
+        c.beginPath();
+        c.moveTo(-m.rx * k, m.ry * (0.34 + k * 0.25));
+        c.lineTo(m.rx * (0.55 - k * 0.55), -m.ry * (0.22 - k * 0.2));
+        c.stroke();
+      }
+      c.restore();
+    }
+  }
+
+  function drawPlayerShadow(c, p) {
+    const hop = p.hop || 0;
+    c.save();
+    c.translate(p.x + 0.42 + hop * 0.34, p.y + 0.5 + hop * 0.44);
+    c.rotate(p.facing || 0);
+    c.globalAlpha = clamp(0.38 - hop * 0.07, 0.2, 0.4);
+    c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(0, 0, 0.6 + hop * 0.12, 0.38 + hop * 0.08, 0, 0, TAU); c.fill();
+    c.restore();
+  }
+
+  function drawBallShadow(c, ball) {
+    const h = ball.z || 0;
+    c.save();
+    c.translate(ball.x + 0.17 + h * 0.22, ball.y + 0.22 + h * 0.24);
+    c.globalAlpha = clamp(0.4 - h * 0.07, 0.13, 0.4);
+    c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(0, 0, BALL_RX * (1 + h * 0.05), BALL_RY * (1 + h * 0.05), 0, 0, TAU); c.fill();
+    c.restore();
+  }
+
+  function paintShoe(c, team) {
+    c.beginPath(); c.ellipse(0, 0, SHOE_LEN / 2, SHOE_LEN * 0.23, 0, 0, TAU);
+    c.fillStyle = '#111418'; c.fill();
+    c.lineWidth = 0.042; c.strokeStyle = 'rgba(238,234,222,.6)'; c.stroke();
+    c.beginPath(); c.ellipse(0.125, 0, 0.1, 0.085, 0, 0, TAU);
+    c.fillStyle = team.accent; c.fill();
+    c.lineWidth = 0.03; c.strokeStyle = 'rgba(7,10,8,.8)'; c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 0.03; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-0.14, 0.068); c.lineTo(0.02, 0.068); c.stroke();
+  }
+
+  function drawShoeAt(c, x, y, angle, team) {
+    c.save(); c.translate(x, y); c.rotate(angle); paintShoe(c, team); c.restore();
+  }
+
+  function torsoPath(c) {
+    c.beginPath();
+    c.moveTo(0.55, 0);
+    c.bezierCurveTo(0.55, 0.3, 0.38, 0.48, 0.12, 0.48);
+    c.lineTo(-0.34, 0.4);
+    c.quadraticCurveTo(-0.58, 0.3, -0.58, 0);
+    c.quadraticCurveTo(-0.58, -0.3, -0.34, -0.4);
+    c.lineTo(0.12, -0.48);
+    c.bezierCurveTo(0.38, -0.48, 0.55, -0.3, 0.55, 0);
+    c.closePath();
+  }
+
+  function drawPlayer(c, p, sample) {
+    const team = TEAM[p.team] || TEAM.home;
+    const hop = p.hop || 0;
+    const facing = p.facing || 0;
+    const phase = p.stride ?? 0;
+    const bodyY = p.y - hop * 0.72;
+
+    if (p.feet) {
+      for (const f of p.feet) drawShoeAt(c, f.x, f.y, f.angle, team);
+    }
+
+    const reachTarget = p.handTarget || sample.ball;
+    const dx = reachTarget.x - p.x, dy = reachTarget.y - bodyY;
+    const cosF = Math.cos(facing), sinF = Math.sin(facing);
+    const blx = dx * cosF + dy * sinF;
+    const bly = -dx * sinF + dy * cosF;
+
+    c.save();
+    c.translate(p.x, bodyY);
+    c.rotate(facing);
+
+    if (!p.feet) {
+      const swing = Math.sin(phase);
+      for (const s of [-1, 1]) {
+        const fx = -0.36 + 0.26 * swing * s, fy = 0.225 * s;
+        c.save(); c.translate(fx, fy); c.rotate(s * 0.11); paintShoe(c, team); c.restore();
+      }
+    }
+
+    // Shoulder-pad torso
+    torsoPath(c);
+    const grad = c.createLinearGradient(-0.5, -0.45, 0.5, 0.45);
+    grad.addColorStop(0, team.jersey);
+    grad.addColorStop(1, team.jerseyDark);
+    c.fillStyle = grad; c.fill();
+    c.lineJoin = 'round'; c.lineWidth = 0.075; c.strokeStyle = 'rgba(5,10,8,.9)'; c.stroke();
+
+    // Shoulder seam highlight
+    c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 0.055; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0.12, -0.33); c.quadraticCurveTo(0.24, 0, 0.12, 0.33); c.stroke();
+
+    // Jersey number
+    if (p.number) {
+      c.save();
+      c.translate(-0.07, 0); c.rotate(-Math.PI / 2); c.scale(0.01, 0.01);
+      c.font = '900 48px "Arial Narrow", Arial, sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = team.number;
+      c.fillText(p.number, 0, 0);
+      c.restore();
+    }
+
+    // Helmet + center stripe + facemask
+    c.beginPath(); c.arc(0.5, 0, 0.29, 0, TAU);
+    c.fillStyle = '#111316'; c.fill();
+    c.lineWidth = 0.04; c.strokeStyle = 'rgba(255,255,255,.3)'; c.stroke();
+    c.save(); c.beginPath(); c.arc(0.5, 0, 0.285, 0, TAU); c.clip();
+    c.fillStyle = team.accent; c.fillRect(0.14, -0.062, 0.74, 0.124);
+    c.restore();
+    c.strokeStyle = 'rgba(176,184,190,.8)'; c.lineWidth = 0.045; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0.72, -0.15); c.lineTo(0.84, -0.1); c.moveTo(0.75, 0); c.lineTo(0.87, 0); c.moveTo(0.72, 0.15); c.lineTo(0.84, 0.1); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 0.045;
+    c.beginPath(); c.arc(0.5, 0, 0.2, Math.PI * 1.05, Math.PI * 1.55); c.stroke();
+
+    // Arms + gloves
+    const pose = p.armPose || 'run';
+    for (const s of [-1, 1]) {
+      let hx, hy;
+      const over = p.armOverride && p.armOverride[s > 0 ? 'right' : 'left'];
+      if (over) {
+        hx = over.x; hy = over.y;
+      } else if (p.reachBall || p.handTarget) {
+        if (p.handTarget || (blx > 0.22 && Math.hypot(blx, bly) < 3.2)) { hx = blx - 0.06; hy = bly + 0.15 * s; }
+        else { hx = 0.84; hy = 0.28 * s; }
+        const len = Math.hypot(hx, hy);
+        const maxR = p.handTarget ? 1.32 : 1.16;
+        if (len > maxR) { hx *= maxR / len; hy *= maxR / len; }
+        hx = clamp(hx, 0.24, 1.32); hy = clamp(hy, -1.02, 1.02);
+      } else if (pose === 'reach') { hx = 0.86; hy = 0.28 * s; }
+      else if (pose === 'brace') { hx = 0.24; hy = 0.7 * s; }
+      else if (pose === 'down') { hx = 0.4 - 0.04 * s; hy = 0.42 * s; }
+      else { const ph = phase + (s > 0 ? Math.PI : 0); hx = 0.12 + 0.28 * Math.sin(ph); hy = 0.56 * s + 0.045 * Math.cos(ph); }
+
+      const shx = 0.14, shy = 0.34 * s;
+      const ex = shx + (hx - shx) * 0.5 + 0.07;
+      const ey = shy + (hy - shy) * 0.5 + 0.11 * s;
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(shx, shy); c.lineTo(ex, ey); c.lineTo(hx, hy);
+      c.strokeStyle = 'rgba(5,10,8,.92)'; c.lineWidth = 0.23; c.stroke();
+      c.strokeStyle = team.jersey; c.lineWidth = 0.15; c.stroke();
+      c.beginPath(); c.arc(hx, hy, 0.115, 0, TAU);
+      c.fillStyle = team.accent; c.fill();
+      c.lineWidth = 0.045; c.strokeStyle = 'rgba(5,10,8,.92)'; c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawBall(c, ball) {
+    const h = ball.z || 0;
+    c.save();
+    c.translate(ball.x, ball.y - h * 0.55);
+    c.rotate(ball.rot || 0);
+    const s = 1 + h * 0.07;
+    c.scale(s, s);
+
+    c.beginPath(); c.ellipse(0, 0, BALL_RX, BALL_RY, 0, 0, TAU);
+    const g = c.createLinearGradient(-0.3, -0.25, 0.3, 0.25);
+    g.addColorStop(0, '#DD8C50'); g.addColorStop(0.5, '#B65F28'); g.addColorStop(1, '#874019');
+    c.fillStyle = g; c.fill();
+    c.lineWidth = 0.065; c.strokeStyle = 'rgba(24,10,4,.95)'; c.stroke();
+
+    // End stripes (clipped to the ball)
+    c.save(); c.beginPath(); c.ellipse(0, 0, BALL_RX - 0.02, BALL_RY - 0.02, 0, 0, TAU); c.clip();
+    c.strokeStyle = '#F3EFE3'; c.lineWidth = 0.075; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-0.3, -0.3); c.quadraticCurveTo(-0.26, 0, -0.3, 0.3); c.stroke();
+    c.beginPath(); c.moveTo(0.3, -0.3); c.quadraticCurveTo(0.26, 0, 0.3, 0.3); c.stroke();
+    c.restore();
+
+    // Laces
+    c.strokeStyle = '#F8F4EB'; c.lineCap = 'round'; c.lineWidth = 0.045;
+    c.beginPath(); c.moveTo(-0.1, 0); c.lineTo(0.11, 0); c.stroke();
+    for (const lx of [-0.055, 0, 0.055]) {
+      c.beginPath(); c.moveTo(lx, -0.072); c.lineTo(lx, 0.072); c.stroke();
+    }
+    // Leather highlight
+    c.strokeStyle = 'rgba(255,255,255,.28)'; c.lineWidth = 0.045;
+    c.beginPath(); c.ellipse(0, 0, BALL_RX - 0.09, BALL_RY - 0.08, 0, Math.PI * 1.05, Math.PI * 1.55); c.stroke();
+    c.restore();
+  }
+
+  function drawFx(c, fx) {
+    if (!fx || !fx.length) return;
+    for (const f of fx) {
+      const a = f.alpha === undefined ? 1 : f.alpha;
+      if (a <= 0.01) continue;
+      c.save();
+      c.globalAlpha = clamp(a, 0, 1);
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      if (f.type === 'ring') {
+        c.beginPath();
+        c.ellipse(f.x, f.y, Math.max(0.01, f.rx ?? f.r ?? 0.2), Math.max(0.01, f.ry ?? f.r ?? 0.2), f.rot || 0, 0, TAU);
+        if (f.fill) { c.fillStyle = f.color; c.fill(); }
+        if (f.width !== 0) { c.lineWidth = f.width ?? 0.05; c.strokeStyle = f.color; c.setLineDash(f.dash || []); c.stroke(); }
+      } else if (f.type === 'line') {
+        c.beginPath(); c.moveTo(f.x1, f.y1); c.lineTo(f.x2, f.y2);
+        c.lineWidth = f.width ?? 0.05; c.strokeStyle = f.color; c.setLineDash(f.dash || []); c.stroke();
+      } else if (f.type === 'arrow') {
+        const ang = Math.atan2(f.y2 - f.y1, f.x2 - f.x1);
+        const hl = f.head ?? 0.26;
+        c.beginPath(); c.moveTo(f.x1, f.y1); c.lineTo(f.x2, f.y2);
+        c.lineWidth = f.width ?? 0.055; c.strokeStyle = f.color; c.setLineDash(f.dash || []); c.stroke();
+        c.setLineDash([]);
+        c.beginPath(); c.moveTo(f.x2, f.y2); c.lineTo(f.x2 - Math.cos(ang - 0.48) * hl, f.y2 - Math.sin(ang - 0.48) * hl);
+        c.moveTo(f.x2, f.y2); c.lineTo(f.x2 - Math.cos(ang + 0.48) * hl, f.y2 - Math.sin(ang + 0.48) * hl); c.stroke();
+      } else if (f.type === 'dot') {
+        c.beginPath(); c.arc(f.x, f.y, f.r ?? 0.09, 0, TAU); c.fillStyle = f.color; c.fill();
+      }
+      c.restore();
+    }
+  }
+
+  function drawParticles(c, particles) {
+    if (!particles || !particles.length) return;
+    for (const p of particles) {
+      c.globalAlpha = clamp(p.alpha, 0, 1);
+      c.fillStyle = p.color;
+      c.beginPath(); c.arc(p.x, p.y - p.z * 0.62, Math.max(0.022, p.size), 0, TAU); c.fill();
+    }
+    c.globalAlpha = 1;
+  }
+
+  function drawWorld(c, frame, now, scale) {
+    const sample = frame.sample;
+    drawField(c, frame, now);
+    const players = sample.players.slice().sort((a, b) => a.y - b.y);
+    for (const p of players) drawPlayerShadow(c, p);
+    drawBallShadow(c, sample.ball);
+    drawMarks(c, sample.marks);
+    for (const p of players) drawPlayer(c, p, sample);
+    drawBall(c, sample.ball);
+    drawFx(c, sample.fx);
+    drawParticles(c, sample.particles);
+  }
+
+  // ===========================================================================
+  // Screen-space crowd debris, field rushers, atmosphere and main render
+  // ===========================================================================
+  function getPreviewScenario() {
+    if (!previewScenario) {
+      const def = PLAY_POOL.find(p => p.id === 'goal-tight-td') || PLAY_POOL[0];
+      previewScenario = SCENARIOS[def.type].build(def);
+    }
+    return previewScenario;
+  }
+
+  function buildFrame(time) {
+    let mode = 'idle', cam, t = 0, sample, sc = null;
+    if (state.phase === 'intro' || state.phase === 'summary' || !state.current || !state.scenario) {
+      sc = getPreviewScenario();
+      const span = sc.replayEnd - sc.replayStart;
+      t = sc.replayStart + ((time * 0.14) % 1) * span;
+      sample = sc.sample(t);
+      const c = sc.cameras[0];
+      cam = { x: c.x + Math.sin(time * 0.2) * 0.28, y: c.y, zoom: c.zoom * 0.96 };
+      mode = state.phase === 'summary' ? 'summary' : 'idle';
+      if (state.phase === 'summary' && state.scenario) {
+        sc = state.scenario; t = sc.keyTime; sample = sc.sample(t);
+        const c2 = sc.cameras[0]; cam = { x: c2.x, y: c2.y, zoom: c2.zoom };
+      }
+    } else {
+      sc = state.scenario;
+      if (state.phase === 'live') {
+        t = clamp(state.liveTime, 0, state.current.duration);
+        sample = sc.sample(t);
+        cam = sc.liveCamera(t);
+        cam = { x: cam.x + Math.sin(time * 0.86) * 0.026, y: cam.y + Math.cos(time * 0.68) * 0.022, zoom: cam.zoom };
+        mode = 'live';
+      } else if (state.phase === 'replay') {
+        t = sc.replayStart + clamp(state.replayProgress, 0, 1) * (sc.replayEnd - sc.replayStart);
+        sample = sc.sample(t);
+        const base = sc.cameras[state.cameraMode] || sc.cameras[0];
+        if (state.zoom2x && state.zoomFocus) cam = { x: state.zoomFocus.x, y: state.zoomFocus.y, zoom: base.zoom * 2 };
+        else cam = { x: base.x, y: base.y, zoom: base.zoom };
+        mode = 'replay';
+      } else if (state.phase === 'resolved') {
+        t = sc.keyTime; sample = sc.sample(t);
+        const c = sc.cameras[1]; cam = { x: c.x, y: c.y, zoom: c.zoom };
+        mode = 'resolved';
+      } else if (state.phase === 'riot') {
+        t = sc.keyTime; sample = sc.sample(t);
+        const c = sc.cameras[0]; cam = { x: c.x, y: c.y, zoom: c.zoom * 1.02 };
+        mode = 'riot';
+      } else {
+        t = sc.keyTime; sample = sc.sample(t);
+        const c = sc.cameras[0]; cam = { x: c.x, y: c.y, zoom: c.zoom };
+        mode = 'summary';
+      }
+    }
+
+    // Live shots sit a little tighter than the replay wide shot for readability.
+    if (mode === 'live') cam.zoom *= 1.12;
+
+    // Frame the near-sideline action: keep a small apron strip at the bottom of the stage
+    // instead of letting the camera look far out into empty space beyond the boundary.
+    if (mode !== 'idle' && mode !== 'summary' && !(mode === 'replay' && state.zoom2x)) {
+      const viewH = (BASE_VIEW_WIDTH / cam.zoom) * (view.h / view.w);
+      const maxCenterY = FIELD.sidelineY + 1.35 - viewH / 2;
+      if (cam.y > maxCenterY) cam.y = maxCenterY;
+    }
+
+    let shakeX = 0, shakeY = 0;
+    const n1 = Math.sin(time * 71.3) + Math.sin(time * 29.7) * 0.45;
+    const n2 = Math.cos(time * 63.1) * 0.85 + Math.sin(time * 37.9) * 0.4;
+    if (mode === 'live') {
+      let amp = state.shake * 13;
+      for (const h of sc.hitTimes) {
+        const d = t - h;
+        if (d >= 0 && d < 0.34) amp += 5.6 * Math.exp(-d * 13);
+      }
+      shakeX = n1 * amp; shakeY = n2 * amp;
+    } else if (mode === 'resolved') {
+      const amp = state.shake * 9;
+      shakeX = n1 * amp; shakeY = n2 * amp;
+    } else if (mode === 'riot') {
+      const rt = state.riot ? state.riot.t : 0;
+      let amp = 10 + 9 * Math.exp(-rt * 1.6) + 2 * Math.sin(rt * 11);
+      if (rt > 4.0) amp *= clamp((4.7 - rt) / 0.7, 0, 1);
+      shakeX = Math.sin(time * 73.1) * amp + Math.sin(time * 31.7) * amp * 0.35;
+      shakeY = Math.cos(time * 61.7) * amp * 0.85 + Math.sin(time * 41.3) * amp * 0.35;
+      cam.x += Math.sin(time * 2.3) * 0.18;
+      cam.y += Math.cos(time * 1.9) * 0.12;
+    }
+    return { mode, cam, shakeX, shakeY, t, sample, sc };
+  }
+
+  function arcState(d, age, W, H) {
+    const delay = d.delay || 0;
+    if (age < delay) return null;
+    const local = age - delay;
+    let nx, ny, z, rot, alpha = 1;
+    if (local < d.dur) {
+      const p = local / d.dur;
+      nx = lerp(d.nx0, d.nx1, p); ny = lerp(d.ny0, d.ny1, p);
+      z = 4 * d.peak * p * (1 - p);
+      rot = d.rot + d.spin * local;
+    } else {
+      const q = local - d.dur;
+      nx = d.nx1; ny = d.ny1;
+      rot = d.rot + d.spin * d.dur + d.spin * 0.35 * Math.min(q, 0.35);
+      if (q < 0.34) { const b = q / 0.34; z = d.bounceH * 4 * b * (1 - b); } else z = 0;
+      alpha = clamp((d.life - local) / 0.55, 0, 1);
+    }
+    if (alpha <= 0) return null;
+    return { x: nx * W, y: ny * H, z, rot, alpha };
+  }
+
+  function drawBottleShape(c) {
+    c.lineJoin = 'round'; c.lineWidth = 1.6; c.strokeStyle = 'rgba(6,10,12,.82)';
+    rr(c, -6.5, -10, 13, 29, 4.5);
+    c.fillStyle = 'rgba(204,236,245,.95)'; c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(-5.6, -10); c.quadraticCurveTo(-3, -14, -2.8, -18.5); c.lineTo(2.8, -18.5); c.quadraticCurveTo(3, -14, 5.6, -10); c.closePath();
+    c.fillStyle = 'rgba(216,241,248,.96)'; c.fill(); c.stroke();
+    rr(c, -3.5, -23, 7, 4.8, 1.3);
+    c.fillStyle = '#F4F1E8'; c.fill(); c.stroke();
+    rr(c, -6.5, -1, 13, 10.5, 1);
+    c.fillStyle = '#1B4E8A'; c.fill();
+    c.lineWidth = 1; c.strokeStyle = 'rgba(6,10,12,.55)'; c.stroke();
+    c.fillStyle = '#FFFFFF'; c.fillRect(-3.3, 2.4, 6.6, 1.3); c.fillRect(-1.2, 4.6, 2.4, 1.0);
+    c.strokeStyle = 'rgba(255,255,255,.78)'; c.lineWidth = 1.3; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-4.2, -7); c.lineTo(-4.2, 14.5); c.stroke();
+  }
+
+  function drawCupShape(c) {
+    c.lineJoin = 'round'; c.lineWidth = 1.5; c.strokeStyle = 'rgba(6,10,12,.8)';
+    c.beginPath(); c.moveTo(-8, -12); c.lineTo(8, -12); c.lineTo(6.4, 14); c.quadraticCurveTo(0, 16.5, -6.4, 14); c.closePath();
+    c.fillStyle = '#F3EFE6'; c.fill(); c.stroke();
+    c.save(); c.clip();
+    c.fillStyle = '#D7392C'; c.fillRect(-10, -6.5, 20, 5.5);
+    c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(-10, 7, 20, 9);
+    c.restore();
+    c.strokeStyle = 'rgba(6,10,12,.8)'; c.lineWidth = 1.5;
+    rr(c, -9, -16, 18, 5.2, 2.2); c.fillStyle = '#E6E1D6'; c.fill(); c.stroke();
+    c.strokeStyle = '#D7392C'; c.lineWidth = 2.1; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(2, -15); c.lineTo(5.6, -25); c.stroke();
+  }
+
+  function drawDebris(c, kind, x, y, z, rot, scale, alpha) {
+    c.save();
+    c.globalAlpha = alpha * 0.3; c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(x + 7 * scale, y + 8 * scale, 15 * scale, 5 * scale, 0, 0, TAU); c.fill();
+    c.restore();
+    c.save();
+    c.translate(x, y - z); c.rotate(rot); c.scale(scale, scale); c.globalAlpha = alpha;
+    if (kind === 'cup') drawCupShape(c); else drawBottleShape(c);
+    c.restore();
+  }
+
+  function drawAmbientDebris(c, W, H) {
+    for (const d of state.ambientDebris) {
+      const s = arcState(d, d.age, W, H);
+      if (s) drawDebris(c, d.kind, s.x, s.y, s.z, s.rot, d.scale, s.alpha);
+    }
+  }
+
+  function drawRusher(c, x, y, scale, phase, dir, alpha) {
+    const run = Math.sin(phase);
+    const bob = Math.abs(Math.cos(phase)) * 4;
+    c.save();
+    c.translate(x, y); c.scale(scale * dir, scale); c.globalAlpha = alpha;
+    c.fillStyle = 'rgba(0,0,0,.34)';
+    c.beginPath(); c.ellipse(0, 4, 34, 9, 0, 0, TAU); c.fill();
+    c.translate(0, -bob);
+    c.fillStyle = '#07080A'; c.strokeStyle = '#07080A';
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    const stride = run * 17;
+    c.lineWidth = 14;
+    c.beginPath(); c.moveTo(-6, -56); c.lineTo(-10 - stride * 0.45, -28); c.lineTo(-12 - stride, -2); c.stroke();
+    c.beginPath(); c.moveTo(6, -56); c.lineTo(10 + stride * 0.45, -28); c.lineTo(12 + stride, -2); c.stroke();
+    c.beginPath(); c.ellipse(-12 - stride, -2, 11, 5, 0, 0, TAU); c.fill();
+    c.beginPath(); c.ellipse(12 + stride, -2, 11, 5, 0, 0, TAU); c.fill();
+    c.beginPath(); c.moveTo(-18, -112); c.quadraticCurveTo(-24, -82, -14, -54); c.lineTo(15, -54); c.quadraticCurveTo(22, -84, 17, -112); c.quadraticCurveTo(0, -122, -18, -112); c.fill();
+    c.lineWidth = 10.5;
+    const arm = run * 18;
+    c.beginPath(); c.moveTo(-15, -105); c.lineTo(-28, -84 + arm * 0.2); c.lineTo(-20 - arm * 0.55, -62 - arm * 0.15); c.stroke();
+    c.beginPath(); c.moveTo(15, -105); c.lineTo(28, -84 - arm * 0.2); c.lineTo(20 + arm * 0.55, -64 + arm * 0.15); c.stroke();
+    c.beginPath(); c.ellipse(0, -129, 12.5, 14.5, 0, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(255,255,255,.13)'; c.lineWidth = 2;
+    c.beginPath(); c.arc(0, -129, 13.5, Math.PI * 1.1, Math.PI * 1.75); c.stroke();
+    c.strokeStyle = 'rgba(255,106,26,.4)'; c.lineWidth = 2.1;
+    c.beginPath(); c.moveTo(17, -108); c.quadraticCurveTo(22, -82, 15, -56); c.stroke();
+    c.restore();
+  }
+
+  function drawRiotScene(c, W, H, time) {
+    const r = state.riot;
+    if (!r) return;
+    const sorted = r.rushers.slice().sort((a, b) => a.scale - b.scale);
+    for (const rs of sorted) {
+      const local = r.t - rs.delay;
+      if (local < 0) continue;
+      const p = clamp(local / rs.dur, 0, 1);
+      const e = 1 - Math.pow(1 - p, 2.2);
+      let nx = lerp(rs.nx0, rs.nx1, e);
+      const ny = lerp(rs.ny0, rs.ny1, e);
+      if (p >= 1) nx += Math.sin((local - rs.dur) * 1.8 + rs.phase) * 0.004;
+      drawRusher(c, nx * W, ny * H, rs.scale, rs.phase + local * 8.5, rs.dir, clamp(local * 2.2, 0, 1) * 0.96);
+    }
+    for (const d of r.debris) {
+      const s = arcState(d, r.t, W, H);
+      if (s) drawDebris(c, d.kind, s.x, s.y, s.z, s.rot, d.scale, s.alpha);
+    }
+  }
+
+  function drawAtmosphere(c, W, H, time, frame) {
+    if (frame.mode === 'summary' || frame.mode === 'idle') return;
+    const heat = state.heat;
+    if (heat >= 75) {
+      const h = clamp((heat - 75) / 25, 0, 1);
+      let alpha;
+      if (frame.mode === 'riot') alpha = Math.min(0.8, 0.42 + 0.28 * Math.abs(Math.sin(time * 7.5)));
+      else {
+        const pulse = 0.5 + 0.5 * Math.sin(time * (2.6 + 3.2 * h));
+        alpha = (0.14 + 0.2 * h) * (0.72 + 0.28 * pulse);
+      }
+      const g = c.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.22, W / 2, H * 0.5, Math.max(W, H) * 0.72);
+      g.addColorStop(0, 'rgba(180,10,14,0)');
+      g.addColorStop(0.62, `rgba(170,8,12,${alpha * 0.35})`);
+      g.addColorStop(1, `rgba(170,8,12,${alpha})`);
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (frame.mode === 'riot') {
+        const fl = clamp(0.18 + 0.14 * Math.sin(time * 13.0), 0, 0.35);
+        const rg = c.createLinearGradient(0, 0, 0, H * 0.55);
+        rg.addColorStop(0, `rgba(255,80,30,${fl})`); rg.addColorStop(1, 'rgba(255,80,30,0)');
+        c.fillStyle = rg; c.fillRect(0, 0, W, H * 0.55);
+      }
+    } else {
+      // Gentle permanent studio vignette for depth
+      const g = c.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.4, W / 2, H * 0.5, Math.max(W, H) * 0.72);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.3)');
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawPenaltyFlag(c, x, y, rot, sc, alpha, wave) {
+    c.save();
+    c.globalAlpha = alpha; c.translate(x, y); c.rotate(rot); c.scale(sc, sc);
+    rr(c, -3, -5, 7, 10, 2);
+    c.fillStyle = '#23262A'; c.fill(); c.lineWidth = 1; c.strokeStyle = 'rgba(5,7,9,.9)'; c.stroke();
+    c.beginPath();
+    c.moveTo(3, -3); c.quadraticCurveTo(15, -9 + wave * 3, 27, -4 + wave * 4);
+    c.lineTo(31, 10 + wave * 4); c.quadraticCurveTo(17, 5 + wave * 3, 3, 11); c.closePath();
+    c.fillStyle = '#FFD23F'; c.fill(); c.lineWidth = 1.6; c.lineJoin = 'round'; c.strokeStyle = 'rgba(24,20,6,.9)'; c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.42)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(7, 0); c.lineTo(26, 5 + wave * 4); c.stroke();
+    c.restore();
+  }
+
+  function drawFlagToss(c, W, H, time, frame) {
+    const f = state.flagToss;
+    if (!f) return;
+    const t = f.t;
+    if (t > 1.62) return;
+    const u = clamp(W / 390, 0.82, 1.4);
+    const scale = W * frame.cam.zoom / BASE_VIEW_WIDTH;
+    let tx = W / 2 + (f.tx - frame.cam.x) * scale + frame.shakeX;
+    let ty = H / 2 + (f.ty - frame.cam.y) * scale + frame.shakeY;
+    tx = clamp(tx, 44 * u, W - 52 * u);
+    ty = clamp(ty, H * 0.28, H * 0.65);
+    const fly = 0.46;
+    if (t < fly) {
+      const p = clamp(t / fly);
+      const e = easeOutCubic(p);
+      const sx = lerp(W * 0.14, tx, e);
+      const sy = lerp(H * 0.97, ty, e) - Math.sin(Math.PI * p) * H * 0.22;
+      const rot = lerp(-2.6, 0.24, e) + Math.sin(p * 10) * 0.14;
+      drawPenaltyFlag(c, sx, sy, rot, u * 0.95, 1, Math.sin(time * 26));
+      return;
+    }
+    const q = t - fly;
+    // Landing pulse.
+    const ring = clamp(q / 0.5);
+    c.save();
+    c.globalAlpha = (1 - ring) * 0.8; c.strokeStyle = '#FFD23F'; c.lineWidth = Math.max(1, 2.2 * u * (1 - ring * 0.6));
+    c.beginPath(); c.ellipse(tx, ty + 10 * u, (14 + 34 * ring) * u, (7 + 17 * ring) * u, 0, 0, TAU); c.stroke();
+    c.restore();
+    // Ground shadow once the flag is down.
+    c.save(); c.globalAlpha = 0.32 * clamp((1.5 - t) / 0.25); c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(tx + 12 * u, ty + 9 * u, 19 * u, 5.5 * u, 0, 0, TAU); c.fill(); c.restore();
+    // Brief pick-up lift near the end of the confirmation.
+    const lift = easeOutCubic(clamp((q - 0.44) / 0.34));
+    const fade = clamp((1.58 - t) / 0.26);
+    drawPenaltyFlag(c, tx + lift * 10 * u, ty - lift * 30 * u, 0.24 - lift * 0.26 + Math.sin(time * 4) * 0.04, u * (1 - lift * 0.12), fade, Math.sin(time * 18) * 0.6);
+    // Confirmation / pick-up chip.
+    const chipA = clamp(q / 0.12) * clamp((1.46 - t) / 0.24);
+    if (chipA > 0.01) {
+      const label = q < 0.52 ? 'FLAG CONFIRMED' : 'FLAG PICKED UP';
+      c.save();
+      c.globalAlpha = chipA;
+      c.font = `900 ${Math.round(11 * u)}px "Arial Narrow", Arial, sans-serif`;
+      const tw = c.measureText(label).width;
+      const padL = 10 * u, dotR = 2.7 * u, gap = 6 * u, padR = 9 * u, chH = 22 * u;
+      const boxW = padL + dotR * 2 + gap + tw + padR;
+      const left = clamp(tx - boxW / 2, 10 * u, W - boxW - 10 * u);
+      const cy = clamp(ty - 42 * u - lift * 14 * u, 22 * u, H * 0.72);
+      rr(c, left, cy - chH / 2, boxW, chH, 6 * u);
+      c.fillStyle = 'rgba(10,11,13,.92)'; c.fill(); c.lineWidth = 1.2 * u; c.strokeStyle = 'rgba(255,210,63,.8)'; c.stroke();
+      c.beginPath(); c.arc(left + padL + dotR, cy, dotR, 0, TAU); c.fillStyle = '#FFD23F'; c.fill();
+      c.fillStyle = '#F5F2E8'; c.textBaseline = 'middle'; c.textAlign = 'left';
+      c.fillText(label, left + padL + dotR * 2 + gap, cy + 0.5 * u);
+      c.restore();
+    }
+  }
+
+  function render(time) {
+    const W = view.w, H = view.h;
+    if (W < 2 || H < 2) return;
+    const dpr = view.dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#07090B'; ctx.fillRect(0, 0, W, H);
+
+    const frame = buildFrame(time);
+    const scale = W * frame.cam.zoom / BASE_VIEW_WIDTH;
+    ctx.save();
+    ctx.translate(W / 2 + frame.shakeX, H / 2 + frame.shakeY);
+    ctx.scale(scale, scale);
+    ctx.translate(-frame.cam.x, -frame.cam.y);
+    drawWorld(ctx, frame, time, scale);
+    ctx.restore();
+
+    drawAtmosphere(ctx, W, H, time, frame);
+    if (frame.mode === 'riot') {
+      drawRiotScene(ctx, W, H, time);
+    } else if (frame.mode !== 'idle' && frame.mode !== 'summary') {
+      drawAmbientDebris(ctx, W, H);
+    }
+    if (frame.mode === 'resolved') drawFlagToss(ctx, W, H, time, frame);
+  }
+
+  // ===========================================================================
+  // Boot
+  // ===========================================================================
+  let lastTs = 0;
+  function loop(ts) {
+    const now = ts / 1000;
+    const dt = lastTs ? Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)) : 0;
+    lastTs = ts;
+    update(dt);
+    render(now);
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(resizeCanvas).observe(stage); } catch (err) { /* noop */ }
+  }
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.addEventListener('pointerdown', () => Sound.resume(), { passive: true });
+
+  // Temporary test hook (removed before delivery).
+  window.__urTest = {
+    state, loadPlay, resolveCall, enterReplay, startShift, showSummary, startRiot,
+    setReplayProgress, toggleZoomAt, toggleCamera, setHeat, updateScoreUI, setDeck,
+    setPhase, update, PLAY_POOL, PLAY_TYPES, SCENARIOS, buildShift
+  };
+
+  resizeCanvas();
+  updateScoreUI();
+  updateHeatUI();
+  updateContextPill();
+  updateReplayUI();
+  requestAnimationFrame(loop);
+})();

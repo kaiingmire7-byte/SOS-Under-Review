@@ -12,7 +12,7 @@
     <!-- TOP HUD -->
     <header class="hud" aria-label="Game status">
       <div class="hud-left">
-        <span class="hud-label">Score</span>
+        <span id="scoreLabel" class="hud-label">Score</span>
         <div class="score-row">
           <span id="score" class="score">0</span>
           <span id="streakBadge" class="streak-badge" title="Streak multiplier">×1.0</span>
@@ -119,7 +119,7 @@
       <div class="intro-inner">
         <div class="intro-kicker"><span class="kicker-line"></span>OFFICIATING CREW · Q4</div>
         <h1 class="intro-title"><span>UNDER</span> <span class="accent">REVIEW</span></h1>
-        <p class="intro-tag">Ten high-stakes calls. Trust your eyes.</p>
+        <p class="intro-tag">Two modes. Trust your eyes and make the call.</p>
         <div class="intro-rules" aria-label="Scoring basics">
           <div class="rule-chip"><b>+300</b><span>INSTANT CALL</span></div>
           <div class="rule-chip"><b>+150</b><span>REPLAY CALL</span></div>
@@ -132,21 +132,21 @@
               <div id="careerWeek" class="career-week">WEEK 1</div>
             </div>
             <div class="career-tier-badge">
-              <span class="mini-label">Tier</span>
+              <span class="mini-label">Level</span>
               <b id="careerTier">PRESEASON</b>
-              <span id="careerPromoTarget" class="career-promo-target">NEXT PROMO TARGET 75</span>
+              <span id="careerPromoTarget" class="career-promo-target">NEXT LEVEL TARGET 75</span>
             </div>
           </div>
-          <div id="careerLadder" class="career-ladder" aria-label="Tier ladder">
+          <div id="careerLadder" class="career-ladder" aria-label="Career level ladder">
             <div class="career-step" data-tier="0"><i></i><span>Preseason</span></div>
             <div class="career-step" data-tier="1"><i></i><span>Regional</span></div>
             <div class="career-step" data-tier="2"><i></i><span>Primetime</span></div>
             <div class="career-step" data-tier="3"><i></i><span>Playoffs</span></div>
-            <div class="career-step" data-tier="4"><i></i><span>Championship</span></div>
+            <div class="career-step" data-tier="4"><i></i><span>Super Bowl</span></div>
           </div>
           <div class="career-stats">
             <div>
-              <span class="mini-label">Cumulative Rating</span>
+              <span class="mini-label">Reputation</span>
               <b id="careerRating">0<span>/100</span></b>
             </div>
             <div>
@@ -163,7 +163,14 @@
         </div>
         <div class="intro-actions">
           <button id="careerBtn" class="primary-btn career-btn" type="button">CAREER MODE</button>
-          <button id="startBtn" class="primary-btn quick-btn" type="button">QUICK SHIFT (10 PLAYS)</button>
+          <button id="dailyBtn" class="daily-card" type="button" aria-label="Play today's real game">
+            <span class="daily-card-head">
+              <span class="daily-kicker">DAILY GAME</span>
+              <span id="dailyStatus" class="daily-status">TODAY</span>
+            </span>
+            <strong id="dailyMatchup" class="daily-matchup">Today's real game</strong>
+            <span id="dailyMeta" class="daily-meta">Guess the officials' real ruling</span>
+          </button>
         </div>
         <div class="intro-hint">
           <span class="hint-swipe" aria-hidden="true">↑</span>
@@ -202,7 +209,7 @@
         <div id="careerResult" class="career-result" hidden>
           <span id="careerResultKicker" class="cr-kicker">CAREER UPDATE</span>
           <strong id="careerResultTitle">SPOT HELD</strong>
-          <span id="careerResultTarget" class="cr-target">NEXT PROMO TARGET: 75</span>
+          <span id="careerResultTarget" class="cr-target">NEXT LEVEL TARGET: 75</span>
           <span id="careerResultSub" class="cr-sub"></span>
         </div>
 

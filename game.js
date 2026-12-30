@@ -63,8 +63,8 @@
   const LOOSE_R = 0.24;
 
   const TEAM = {
-    home: { name: 'HOME', jersey: '#F4F0E5', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C' },
-    away: { name: 'AWAY', jersey: '#EC5A1B', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C' }
+    home: { name: 'HOME', jersey: '#F4F0E5', jerseyLight: '#FFFDF6', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C' },
+    away: { name: 'AWAY', jersey: '#EC5A1B', jerseyLight: '#FF7A33', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C' }
   };
 
   // Haptic helper: safe on devices without navigator.vibrate.
@@ -2022,6 +2022,199 @@
   }
 
   // ===========================================================================
+  // Daily Game: one real NFL game per day. Each call uses an existing scenario
+  // as a stylized recreation, and the verdict is what the officials really ruled.
+  // ===========================================================================
+  const DAILY_GAMES = [
+    {
+      id: 'hail-mary-1975', date: '1975-12-28', short: '1975 NFC Divisional',
+      matchup: 'Dallas Cowboys at Minnesota Vikings', nickname: 'The Hail Mary Game',
+      calls: [
+        { id: 'sideline', variant: 'catch-tight-catch', title: '4TH-AND-16 SIDELINE CATCH', options: ['CATCH', 'INCOMPLETE'], irl: 0,
+          why: 'Officials ruled Pearson was forced out by Nate Wright; the catch stood.' },
+        { id: 'hail-mary', variant: 'catch-obvious-catch', title: 'HAIL MARY TOUCHDOWN', options: ['TOUCHDOWN', 'NO TOUCHDOWN'], irl: 0,
+          why: 'No offensive pass interference was called; the 50-yard touchdown stood.' }
+      ]
+    },
+    {
+      id: 'the-catch-1982', date: '1982-01-10', short: '1981 NFC Championship',
+      matchup: 'Dallas Cowboys at San Francisco 49ers', nickname: 'The Catch',
+      calls: [
+        { id: 'lott-dpi', variant: 'dpi-standard-flag', title: 'LOTT PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Ronnie Lott was flagged for pass interference, erasing his interception.' },
+        { id: 'clark-td', variant: 'catch-tight-catch', title: 'THE CATCH', options: ['CATCH / TD', 'INCOMPLETE'], irl: 0,
+          why: 'Dwight Clark was ruled in bounds for a touchdown in the back of the end zone.' }
+      ]
+    },
+    {
+      id: 'emanuel-2000', date: '2000-01-23', short: '1999 NFC Championship',
+      matchup: 'Tampa Bay Buccaneers at St. Louis Rams', nickname: 'The Bert Emanuel Game',
+      calls: [
+        { id: 'emanuel-catch', variant: 'catch-tight-catch', title: 'EMANUEL CATCH REVERSED', options: ['CATCH', 'INCOMPLETE'], irl: 1,
+          why: 'The catch was overturned because the ball touched the ground; the NFL changed the catch rule after.' }
+      ]
+    },
+    {
+      id: 'giants-49ers-2003', date: '2003-01-05', short: '2002 NFC Wild Card',
+      matchup: 'New York Giants at San Francisco 49ers', nickname: 'The Comeback Game',
+      calls: [
+        { id: 'final-dpi', variant: 'dpi-standard-flag', title: 'FINAL-PLAY PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'No pass interference was called on the final play; the NFL later said it should have been flagged.' },
+        { id: 'ineligible', variant: 'hold-obvious-flag', title: 'INELIGIBLE RECEIVER DOWNFIELD', options: ['FLAG: INELIGIBLE DOWNFIELD', 'NO FLAG'], irl: 0,
+          why: 'Officials flagged Tam Hopkins for ineligible receiver downfield; the penalty ended the game.' }
+      ]
+    },
+    {
+      id: 'super-bowl-xl', date: '2006-02-05', short: 'Super Bowl XL',
+      matchup: 'Seattle Seahawks vs Pittsburgh Steelers', nickname: 'Super Bowl XL',
+      calls: [
+        { id: 'jackson-opi', variant: 'dpi-standard-flag', title: 'JACKSON TOUCHDOWN WIPED OUT', options: ['OFFENSIVE PI', 'TOUCHDOWN STANDS'], irl: 0,
+          why: 'Darrell Jackson was flagged for offensive pass interference; the touchdown came off.' },
+        { id: 'ben-td', variant: 'goal-tight-td', title: 'ROETHLISBERGER 1-YARD TD', options: ['TOUCHDOWN', 'SHORT OF THE GOAL LINE'], irl: 0,
+          why: 'Replay upheld the 1-yard touchdown plunge.' },
+        { id: 'locklear-hold', variant: 'hold-standard-flag', title: 'LOCKLEAR HOLDING CALL', options: ['FLAG: HOLDING', 'NO FLAG'], irl: 0,
+          why: 'Holding on Sean Locklear wiped out a pass to the Steelers 1.' }
+      ]
+    },
+    {
+      id: 'hochuli-2008', date: '2008-09-14', short: '2008 Week 2',
+      matchup: 'San Diego Chargers at Denver Broncos', nickname: 'The Hochuli Game',
+      calls: [
+        { id: 'cutler-fumble', variant: 'strip-tight-incomplete', title: 'CUTLER FUMBLE / INCOMPLETE', options: ['FUMBLE', 'INCOMPLETE PASS'], irl: 1,
+          why: 'The play was ruled an incomplete pass and blown dead; Denver kept the ball, though the league admitted the call was wrong.' },
+        { id: 'bailey-pick', variant: 'int-tight-pick', title: 'BAILEY INTERCEPTION', options: ['INTERCEPTION', 'CATCH AND DOWN'], irl: 0,
+          why: 'Champ Bailey was ruled to have intercepted the pass before the play was blown dead.' }
+      ]
+    },
+    {
+      id: 'saints-vikings-2010', date: '2010-01-24', short: '2009 NFC Championship',
+      matchup: 'Minnesota Vikings at New Orleans Saints', nickname: 'The 2009 NFC Title Game',
+      calls: [
+        { id: 'favre-hit', variant: 'rough-standard-flag', title: 'LOW HIT ON FAVRE', options: ['FLAG: ROUGHING', 'NO FLAG'], irl: 1,
+          why: 'No penalty was called on the low hit; the interception stood, though the NFL later said a flag was warranted.' },
+        { id: 'meachem-catch', variant: 'catch-tight-catch', title: 'MEACHEM OVERTIME CATCH', options: ['CATCH', 'INCOMPLETE'], irl: 0,
+          why: 'The overtime catch was upheld on replay; there was not enough evidence to overturn it.' }
+      ]
+    },
+    {
+      id: 'fail-mary-2012', date: '2012-09-24', short: '2012 Week 3',
+      matchup: 'Green Bay Packers at Seattle Seahawks', nickname: 'The Fail Mary',
+      calls: [
+        { id: 'tate-shove', variant: 'dpi-standard-flag', title: 'TATE SHOVE ON FINAL PLAY', options: ['OFFENSIVE PI', 'NO PENALTY'], irl: 1,
+          why: 'No offensive pass interference was called; the NFL later said it should have been flagged.' },
+        { id: 'simultaneous', variant: 'catch-tight-catch', title: 'SIMULTANEOUS CATCH', options: ['TOUCHDOWN', 'INTERCEPTION'], irl: 0,
+          why: 'Officials ruled a simultaneous catch for a Seahawks touchdown; replay upheld it.' }
+      ]
+    },
+    {
+      id: 'bowman-2014', date: '2014-01-19', short: '2013 NFC Championship',
+      matchup: 'San Francisco 49ers at Seattle Seahawks', nickname: 'The Bowman Fumble Game',
+      calls: [
+        { id: 'bowman-recovery', variant: 'strip-standard-fumble', title: 'BOWMAN FUMBLE RECOVERY', options: ['SEAHAWKS BALL', '49ERS BALL'], irl: 0,
+          why: 'Seattle was awarded the ball on the fumble recovery; the NFL later said the call was wrong.' },
+        { id: 'whitner-hit', variant: 'rough-obvious-flag', title: 'WHITNER HIT TO HEAD', options: ['FLAG: PERSONAL FOUL', 'NO FLAG'], irl: 0,
+          why: 'Donte Whitner was flagged for a hit to the head and neck area; the 15-yard penalty stood.' }
+      ]
+    },
+    {
+      id: 'nola-no-call-2019', date: '2019-01-20', short: '2018 NFC Championship',
+      matchup: 'Los Angeles Rams at New Orleans Saints', nickname: 'The NOLA No-Call',
+      calls: [
+        { id: 'robey-coleman', variant: 'dpi-standard-flag', title: 'ROBEY-COLEMAN NO-CALL', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'No penalty was called; the NFL later admitted pass interference and helmet contact should have been flagged.' },
+        { id: 'klein-facemask', variant: 'rough-standard-flag', title: 'KLEIN FACEMASK NO-CALL', options: ['FLAG: FACEMASK', 'NO FLAG'], irl: 1,
+          why: 'No facemask penalty was called when A.J. Klein grabbed Jared Goff\'s facemask.' }
+      ]
+    },
+    {
+      id: 'bengals-chiefs-2023', date: '2023-01-29', short: '2022 AFC Championship',
+      matchup: 'Cincinnati Bengals at Kansas City Chiefs', nickname: 'The 2022 AFC Title Game',
+      calls: [
+        { id: 'moore-return', variant: 'hold-standard-flag', title: 'MOORE PUNT RETURN BLOCK', options: ['FLAG: BLOCK IN THE BACK', 'NO FLAG'], irl: 1,
+          why: 'No penalty was called on the punt return; the return helped set up the winning field goal.' },
+        { id: 'hendrickson-hold', variant: 'hold-standard-flag', title: 'HENDRICKSON HOLDING NO-CALL', options: ['FLAG: HOLDING', 'NO FLAG'], irl: 1,
+          why: 'No holding flag was called on the rush; the late hit on Patrick Mahomes was enforced alone.' }
+      ]
+    },
+    {
+      id: 'lions-cowboys-2023', date: '2023-12-30', short: '2023 Week 17',
+      matchup: 'Detroit Lions at Dallas Cowboys', nickname: 'The Decker Report Game',
+      calls: [
+        { id: 'tripping', variant: 'hold-standard-flag', title: 'TRIPPING CALL', options: ['FLAG: TRIPPING', 'NO FLAG'], irl: 0,
+          why: 'Peyton Hendershot was flagged for tripping Aidan Hutchinson, though replays suggested the opposite.' },
+        { id: 'decker-catch', variant: 'catch-tight-catch', title: 'DECKER TWO-POINT CATCH', options: ['CATCH / GOOD', 'ILLEGAL TOUCHING'], irl: 1,
+          why: 'Officials ruled Taylor Decker did not report as eligible; the catch was illegal touching, and the retry failed.' }
+      ]
+    }
+  ];
+  const DAILY_KEY = 'underReviewDailyV1';
+
+  function localDateKey(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  function dailyGameForDate(d = new Date()) {
+    const dayNumber = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+    const idx = ((dayNumber % DAILY_GAMES.length) + DAILY_GAMES.length) % DAILY_GAMES.length;
+    return DAILY_GAMES[idx];
+  }
+  function loadDailyRecord() {
+    try {
+      const data = JSON.parse(localStorage.getItem(DAILY_KEY) || 'null');
+      if (data && data.date === localDateKey() && typeof data.gameId === 'string') return data;
+    } catch (err) { /* storage may be unavailable */ }
+    return null;
+  }
+  function saveDailyRecord(record) {
+    try { localStorage.setItem(DAILY_KEY, JSON.stringify(record)); } catch (err) { /* storage may be unavailable */ }
+  }
+  function formatDailyDate(iso) {
+    const parts = iso.split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
+  }
+  function buildDailyPlays(game) {
+    return game.calls.map(call => {
+      const base = PLAY_POOL.find(p => p.id === call.variant);
+      const options = call.options || base.verdictOptions;
+      const irl = clamp(Number(call.irl) || 0, 0, options.length - 1);
+      return {
+        ...base,
+        id: `${game.id}::${call.id}`,
+        label: call.title || base.label,
+        verdictOptions: options,
+        correctVerdict: irl,
+        isObvious: false,
+        daily: {
+          gameId: game.id, date: game.date, matchup: game.matchup, gameName: game.nickname || game.short || '',
+          callTitle: call.title || base.label, callId: call.id, irlLabel: options[irl], why: call.why || ''
+        }
+      };
+    });
+  }
+  function updateDailyCard() {
+    if (!el.dailyMatchup) return;
+    const game = dailyGameForDate();
+    const rec = loadDailyRecord();
+    const n = game.calls.length;
+    el.dailyMatchup.textContent = game.matchup;
+    el.dailyBtn.dataset.done = 'false';
+    if (rec && rec.gameId === game.id) {
+      el.dailyStatus.textContent = `${rec.matched}/${rec.total} MATCHED`;
+      el.dailyStatus.classList.add('is-done');
+      el.dailyMeta.textContent = `${formatDailyDate(game.date)} · Play again`;
+      el.dailyBtn.dataset.done = 'true';
+    } else {
+      el.dailyStatus.textContent = 'TODAY';
+      el.dailyStatus.classList.remove('is-done');
+      const nick = game.nickname ? `${game.nickname} · ` : '';
+      el.dailyMeta.textContent = `${formatDailyDate(game.date)} · ${nick}${n} real ${n === 1 ? 'call' : 'calls'}`;
+    }
+  }
+
+  // ===========================================================================
   // DOM cache + game state
   // ===========================================================================
   const app = $('#app');
@@ -2038,7 +2231,8 @@
     clockFill: $('#clockFill'), liveDeck: $('#liveDeck'), replayDeck: $('#replayDeck'),
     replayBtn: $('#replayBtn'), scrubber: $('#scrubber'), scrubFill: $('#scrubFill'),
     scrubKey: $('#scrubKey'), scrubPlayhead: $('#scrubPlayhead'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
-    startBtn: $('#startBtn'), careerBtn: $('#careerBtn'), nextShiftBtn: $('#nextShiftBtn'),
+    scoreLabel: $('#scoreLabel'), dailyBtn: $('#dailyBtn'), dailyStatus: $('#dailyStatus'), dailyMatchup: $('#dailyMatchup'), dailyMeta: $('#dailyMeta'), ratingCard: $('.rating-card'),
+    careerBtn: $('#careerBtn'), nextShiftBtn: $('#nextShiftBtn'),
     introOverlay: $('#introOverlay'), riotOverlay: $('#riotOverlay'), riotFlash: $('#riotFlash'), summaryOverlay: $('#summaryOverlay'),
     newsCard: $('#newsCard'), newsKicker: $('#newsKicker'), summaryHeadline: $('#summaryHeadline'), summarySub: $('#summarySub'),
     newsStamp: $('#newsStamp'), summaryScore: $('#summaryScore'), summaryAccuracy: $('#summaryAccuracy'),
@@ -2056,7 +2250,7 @@
   // Career ladder state (localStorage persistent)
   // ---------------------------------------------------------------------------
   const CAREER_KEY = 'underReviewCareerV1';
-  const TIERS = ['PRESEASON', 'REGIONAL', 'PRIMETIME', 'PLAYOFFS', 'CHAMPIONSHIP'];
+  const TIERS = ['PRESEASON', 'REGIONAL', 'PRIMETIME', 'PLAYOFFS', 'SUPER BOWL'];
   const TIER_CONFIGS = {
     0: { clockSec: 6.0, speed: 0.90, occlusion: 'none', mix: { borderline: 3, obvious: 3, standard: 4 }, replayPenaltyPts: -75, replayHeatDelta: 10, heatMult: 0.75, startHeat: 0, promoTarget: 75 },
     1: { clockSec: 5.0, speed: 1.00, occlusion: 'pan', mix: { borderline: 4, obvious: 3, standard: 3 }, replayPenaltyPts: -100, replayHeatDelta: 15, heatMult: 1.00, startHeat: 0, promoTarget: 80 },
@@ -2064,9 +2258,9 @@
     3: { clockSec: 4.0, speed: 1.10, occlusion: 'tight-cut', mix: { borderline: 7, obvious: 2, standard: 1 }, replayPenaltyPts: -200, replayHeatDelta: 25, heatMult: 1.50, startHeat: 25, promoTarget: 88 },
     4: { clockSec: 3.5, speed: 1.15, occlusion: 'broadcast-block', mix: { borderline: 8, obvious: 2, standard: 0 }, replayPenaltyPts: -250, replayHeatDelta: 30, heatMult: 1.75, startHeat: 30, promoTarget: 90 }
   };
-  const QUICK_CONFIG = {
-    clockSec: 5.0, speed: 1.0, occlusion: 'none',
-    replayPenaltyPts: -100, replayHeatDelta: 15, heatMult: 1.0, startHeat: 12
+  const DAILY_CONFIG = {
+    clockSec: 6.0, speed: 1.0, occlusion: 'none',
+    replayPenaltyPts: 0, replayHeatDelta: 0, heatMult: 1.0, startHeat: 20
   };
   const HEADLINE_BANK = {
     masterclass: [
@@ -2140,16 +2334,17 @@
     return career.calls ? Math.round(100 * career.correct / career.calls) : 0;
   }
   function updateCareerUI() {
-    el.careerWeek.textContent = career.tier === TIERS.length - 1 ? 'CHAMPIONSHIP' : `WEEK ${career.week}`;
+    el.careerWeek.textContent = career.tier === TIERS.length - 1 ? 'SUPER BOWL' : `WEEK ${career.week}`;
     el.careerTier.textContent = TIERS[career.tier];
     const cfg = TIER_CONFIGS[career.tier];
     el.careerPromoTarget.textContent = career.tier < TIERS.length - 1
-      ? `NEXT PROMO TARGET ${cfg.promoTarget}`
-      : `TOP TIER TARGET ${cfg.promoTarget}`;
+      ? `NEXT LEVEL TARGET ${cfg.promoTarget}`
+      : `TOP LEVEL TARGET ${cfg.promoTarget}`;
     for (const step of el.careerSteps) {
       const idx = Number(step.dataset.tier);
       step.classList.toggle('on', idx === career.tier);
       step.classList.toggle('done', idx < career.tier);
+      step.classList.toggle('locked', idx > career.tier);
     }
     el.careerRating.innerHTML = `${careerCumulativeRating()}<span>/100</span>`;
     el.careerAccuracy.innerHTML = `${careerAccuracy()}<span>%</span>`;
@@ -2207,7 +2402,7 @@
     const titles = {
       suspended: 'SUSPENDED / DEMOTED',
       promoted: `PROMOTED TO ${TIERS[upd.toTier]}`,
-      top: 'CHAMPIONSHIP FORM',
+      top: 'SUPER BOWL FORM',
       held: `SPOT HELD · ${TIERS[upd.toTier]}`,
       demoted: `DEMOTED TO ${TIERS[upd.toTier]}`,
       warning: `ON NOTICE · ${TIERS[upd.toTier]}`
@@ -2215,7 +2410,7 @@
     const target = upd.promoTarget;
     const holdFloor = target - 5;
     const notes = {
-      suspended: upd.toTier < upd.fromTier ? 'Bottlegate ends the week · final rating includes the −25 penalty' : 'Bottlegate ends the week · final rating includes the −25 penalty · bottom tier',
+      suspended: upd.toTier < upd.fromTier ? 'Bottlegate ends the week · final rating includes the −25 penalty' : 'Bottlegate ends the week · final rating includes the −25 penalty · bottom level',
       promoted: `${target}+ rating promotes to ${TIERS[upd.toTier]}`,
       top: `${target}+ rating at the top tier`,
       held: `${holdFloor}–${target - 1} rating keeps your ${TIERS[upd.toTier]} spot`,
@@ -2227,17 +2422,18 @@
     el.careerResultKicker.textContent = `CAREER · ${upd.weekTag}`;
     el.careerResultTitle.textContent = titles[upd.status] || titles.held;
     el.careerResultTarget.textContent = upd.toTier === TIERS.length - 1
-      ? `NEXT PROMO TARGET: ${upd.nextTarget} · TOP TIER`
-      : `NEXT PROMO TARGET: ${upd.nextTarget}`;
-    el.careerResultSub.textContent = `Final rating ${upd.rating} · ${notes[upd.status]} · Career ${upd.composite}/100 · ${upd.careerAccuracy}% accuracy`;
+      ? `NEXT LEVEL TARGET: ${upd.nextTarget} · TOP LEVEL`
+      : `NEXT LEVEL TARGET: ${upd.nextTarget}`;
+    el.careerResultSub.textContent = `Final rating ${upd.rating} · ${notes[upd.status]} · Reputation ${upd.composite}/100 · ${upd.careerAccuracy}% accuracy`;
   }
   updateCareerUI();
+  updateDailyCard();
 
   const state = {
     phase: 'intro',
     plays: [], playIndex: 0, current: null, scenario: null,
     score: 0, streak: 0,     heat: 12, quarterSeconds: 42,
-    mode: 'quick', careerRecorded: false, headlineSaved: false, careerUpdate: null,
+    mode: 'career', dailyGame: null, careerRecorded: false, headlineSaved: false, careerUpdate: null,
     clockMax: 5, clock: 5, liveTime: 0, hitStop: 0, hitShake: 0, hitShakeDir: { x: 1, y: 0.35 }, shake: 0,
     replayProgress: 0, cameraMode: 0, zoom2x: false, zoomFocus: null,
     results: [], lastOutcome: null, resolvedTimer: 0, resolvedKind: null, pendingRiot: false,
@@ -2246,7 +2442,7 @@
   };
 
   function activeTierConfig() {
-    return state.mode === 'career' ? TIER_CONFIGS[clamp(career.tier, 0, TIERS.length - 1)] : QUICK_CONFIG;
+    return state.mode === 'career' ? TIER_CONFIGS[clamp(career.tier, 0, TIERS.length - 1)] : DAILY_CONFIG;
   }
 
   let previewScenario = null;
@@ -2284,6 +2480,17 @@
 
   function updateScoreUI(opts = {}) {
     const { scoreBump = false, streakChange = 0 } = opts;
+    el.scoreLabel.textContent = state.mode === 'daily' ? 'IRL Matches' : 'Score';
+    if (state.mode === 'daily') {
+      const matched = state.results.filter(r => r.isCorrect).length;
+      el.score.textContent = `${matched}/${state.plays.length || 0}`;
+      if (scoreBump) {
+        el.score.classList.remove('bump');
+        void el.score.offsetWidth;
+        el.score.classList.add('bump');
+      }
+      return;
+    }
     el.score.textContent = formatScore(state.score);
     if (scoreBump) {
       el.score.classList.remove('bump');
@@ -2322,8 +2529,13 @@
   }
 
   function updateContextPill() {
-    const n = state.plays.length || 10;
-    el.contextPill.textContent = `PLAY ${state.playIndex + 1}/${n} · Q4 ${formatClock(state.quarterSeconds)}`;
+    if (state.phase === 'intro' && !state.current) { el.contextPill.textContent = 'TWO MODES · MAKE THE CALL'; return; }
+    const n = state.plays.length || 0;
+    if (state.mode === 'daily') {
+      el.contextPill.textContent = `REAL GAME · CALL ${Math.min(state.playIndex + 1, n)}/${n}`;
+      return;
+    }
+    el.contextPill.textContent = `PLAY ${state.playIndex + 1}/${n || 10} · Q4 ${formatClock(state.quarterSeconds)}`;
   }
 
   function updateVerdictLabels() {
@@ -2437,7 +2649,7 @@
     el.feedbackKicker.textContent = o.kicker;
     el.feedbackTitle.textContent = o.title;
     el.feedbackSub.textContent = o.sub;
-    el.feedbackPts.textContent = formatSigned(o.points);
+    el.feedbackPts.textContent = state.mode === 'daily' ? (o.points > 0 ? '+1' : '—') : formatSigned(o.points);
     el.feedbackPts.className = `feedback-pts ${o.points > 0 ? 'pos' : o.points < 0 ? 'neg' : ''}`;
     el.feedback.classList.add('show');
   }
@@ -2580,18 +2792,21 @@
     updateReplayUI();
     setDeck('live');
     setPhase('live');
-    flashPlayLabel(state.current.label);
+    flashPlayLabel(state.current.daily ? state.current.daily.callTitle : state.current.label);
   }
 
-  function startShift(mode = 'quick') {
+  function startShift(mode = 'daily') {
     Sound.init();
     Sound.resume();
-    state.mode = mode === 'career' ? 'career' : 'quick';
+    state.mode = mode === 'career' ? 'career' : 'daily';
+    state.dailyGame = state.mode === 'daily' ? dailyGameForDate() : null;
     state.careerRecorded = false;
     state.headlineSaved = false;
     state.careerUpdate = null;
+    app.classList.toggle('is-daily', state.mode === 'daily');
+    el.summaryOverlay.classList.remove('is-daily');
     el.careerResult.hidden = true;
-    state.plays = state.mode === 'career' ? buildCareerShift(career.tier) : buildQuickShift();
+    state.plays = state.mode === 'career' ? buildCareerShift(career.tier) : buildDailyPlays(state.dailyGame);
     state.playIndex = 0;
     state.score = 0;
     state.streak = 0;
@@ -2618,6 +2833,46 @@
     updateScoreUI();
     updateHeatUI();
     loadPlay(0);
+  }
+
+  function returnToIntro() {
+    Sound.init();
+    Sound.resume();
+    state.mode = 'career';
+    state.heat = 12;
+    state.score = 0;
+    state.streak = 0;
+    state.plays = [];
+    state.playIndex = 0;
+    state.current = null;
+    state.scenario = null;
+    state.dailyGame = null;
+    state.results = [];
+    state.lastOutcome = null;
+    state.pendingRiot = false;
+    state.riot = null;
+    state.flagToss = null;
+    state.refSignal = null;
+    state.ambientDebris = [];
+    state.zoom2x = false;
+    state.zoomFocus = null;
+    state.resolvedTimer = 0;
+    state.resolvedKind = null;
+    app.classList.remove('is-daily');
+    el.summaryOverlay.hidden = true;
+    el.summaryOverlay.classList.remove('is-daily');
+    el.riotOverlay.hidden = true;
+    el.introOverlay.hidden = false;
+    el.liveDeck.hidden = true;
+    el.replayDeck.hidden = true;
+    el.careerResult.hidden = true;
+    hideFeedback();
+    setPhase('intro');
+    updateScoreUI();
+    updateHeatUI();
+    updateContextPill();
+    updateCareerUI();
+    updateDailyCard();
   }
 
   // ===========================================================================
@@ -2670,14 +2925,23 @@
       baseHeatDelta = play.homeTeamFavored ? 30 : 15;
     }
 
-    heatDelta = baseHeatDelta > 0 ? baseHeatDelta * tierCfg.heatMult : baseHeatDelta;
+    if (state.mode === 'daily') {
+      kind = correct ? 'correct' : (timedOut ? 'timeout' : 'wrong');
+      newStreak = 0;
+      scoreDelta = correct ? 1 : 0;
+      pace = correct ? 100 : 0;
+      heatDelta = correct ? -8 : 12;
+    } else {
+      heatDelta = baseHeatDelta > 0 ? baseHeatDelta * tierCfg.heatMult : baseHeatDelta;
+    }
     const newHeat = clamp(prevHeat + heatDelta, 0, 100);
     state.score += scoreDelta;
     state.streak = newStreak;
     const outcome = {
       playId: play.id, type: play.type, mode, kind, timedOut,
       choice: chosen, correctVerdict: play.correctVerdict, isCorrect: correct,
-      scoreDelta, heatDelta, pace, streakAfter: newStreak, homeTeamFavored: play.homeTeamFavored
+      scoreDelta, heatDelta, pace, streakAfter: newStreak, homeTeamFavored: play.homeTeamFavored,
+      note: play.daily ? play.daily.why : '', callTitle: play.daily ? play.daily.callTitle : ''
     };
     state.results.push(outcome);
     state.lastOutcome = outcome;
@@ -2715,6 +2979,12 @@
       sub = `Correct ruling: ${correctLabel} · ${heatText}`;
     }
 
+    if (play.daily) {
+      if (correct) { kicker = 'IRL CALL · YOU MATCHED'; title = correctLabel; sub = play.daily.why; }
+      else if (timedOut) { kicker = 'IRL CALL · NO PICK'; title = correctLabel; sub = play.daily.why; }
+      else { kicker = `IRL CALL · YOU PICKED ${chosenLabel}`; title = correctLabel; sub = play.daily.why; }
+    }
+
     state.hitStop = 0;
     state.hitShake = 0;
     state.shake = newHeat >= 100 ? 1.35 : 0.95;
@@ -2729,10 +2999,11 @@
     setPhase('resolved');
     showFeedback({ kind, kicker, title, sub, points: scoreDelta });
 
-    if (newHeat >= 100) state.resolvedTimer = 1.05;
+    const allowRiot = state.mode !== 'daily';
+    if (newHeat >= 100 && allowRiot) state.resolvedTimer = 1.05;
     else state.resolvedTimer = kind === 'correct' ? 1.55 : 1.8;
     state.resolvedKind = kind;
-    state.pendingRiot = newHeat >= 100;
+    state.pendingRiot = allowRiot && newHeat >= 100;
 
     Sound.whistle();
     Haptics.pulse(32);
@@ -2891,17 +3162,21 @@
   }
 
   function buildCallLog(results) {
+    const isDaily = state.mode === 'daily';
     el.callLogList.innerHTML = results.map(o => {
       const def = PLAY_POOL.find(p => p.id === o.playId) || state.plays.find(p => p.id === o.playId);
       const typeLabel = def ? def.label : String(o.type || '').toUpperCase();
       const yours = o.choice == null ? 'NO CALL' : (def ? def.verdictOptions[o.choice] : '—');
       const actual = def ? def.verdictOptions[o.correctVerdict] : '—';
-      const ptsCls = o.scoreDelta > 0 ? 'pos' : o.scoreDelta < 0 ? 'neg' : 'zero';
+      const ptsCls = isDaily ? (o.isCorrect ? 'pos' : 'neg') : (o.scoreDelta > 0 ? 'pos' : o.scoreDelta < 0 ? 'neg' : 'zero');
+      const ptsText = isDaily ? (o.isCorrect ? 'MATCH' : 'MISS') : formatSigned(o.scoreDelta);
       const trap = o.kind === 'unnecessary' ? '<span class="call-log-flag">REPLAY TRAP</span>' : '';
+      const actualTag = isDaily ? 'IRL CALL' : 'ACTUAL';
+      const note = isDaily && o.note ? `<div class="call-log-note">${escapeHtml(o.note)}</div>` : '';
       return `<div class="call-log-row" data-delta="${ptsCls}">` +
         `<div class="call-log-top"><span class="call-log-type">${escapeHtml(typeLabel)}</span>` +
-        `<b class="call-log-pts ${ptsCls}">${formatSigned(o.scoreDelta)}</b></div>` +
-        `<div class="call-log-detail">YOU: <b>${escapeHtml(yours)}</b> · ACTUAL: <b>${escapeHtml(actual)}</b>${trap}</div>` +
+        `<b class="call-log-pts ${ptsCls}">${ptsText}</b></div>` +
+        `<div class="call-log-detail">YOU: <b>${escapeHtml(yours)}</b> · ${actualTag}: <b>${escapeHtml(actual)}</b>${trap}</div>${note}` +
         `</div>`;
     }).join('');
     el.callLogCount.textContent = `${results.length} ${results.length === 1 ? 'CALL' : 'CALLS'}`;
@@ -2926,35 +3201,49 @@
     const letter = composite >= 95 ? 'A+' : composite >= 88 ? 'A' : composite >= 80 ? 'B' : composite >= 70 ? 'C' : composite >= 60 ? 'D' : 'F';
     const playedWeek = career.week;
     const playedTier = career.tier;
-    const weekTag = playedTier === TIERS.length - 1 ? 'CHAMPIONSHIP' : `WEEK ${playedWeek}`;
+    const weekTag = playedTier === TIERS.length - 1 ? 'SUPER BOWL' : `WEEK ${playedWeek}`;
     const heat = Math.round(clamp(state.heat, 0, 100));
     const replayPenalties = results.filter(r => r.kind === 'unnecessary').length;
-    const selected = pickShiftHeadline(composite, heat, !!isRiot);
+    const isDaily = state.mode === 'daily';
+    const selected = isDaily ? null : pickShiftHeadline(composite, heat, !!isRiot);
 
-    el.newsCard.dataset.bucket = selected.bucket;
-    el.newsKicker.textContent = selected.kicker;
-    el.summaryHeadline.textContent = selected.headline;
-    el.summarySub.textContent = `ACC: ${Math.round(accuracy)}% | HEAT: ${heat}% | REPLAY PENALTIES: ${replayPenalties}`;
-    el.summaryNote.textContent = isRiot
-      ? 'Shift ended early · Composite = accuracy × 70% + pace × 30% − 25.'
-      : 'Composite = accuracy × 70% + pace × 30%.';
-    el.newsStamp.hidden = !isRiot;
-    el.summaryScore.textContent = formatScore(state.score);
-    el.summaryScore.classList.toggle('neg', state.score < 0);
-    el.summaryAccuracy.textContent = `${Math.round(accuracy)}%`;
-    el.summaryPace.textContent = String(Math.round(pace));
-    el.summaryRating.textContent = String(composite);
-    el.summaryGrade.textContent = letter;
-    el.ratingRing.style.setProperty('--rating', String(composite));
+    el.summaryOverlay.classList.toggle('is-daily', isDaily);
+    if (isDaily) {
+      const game = state.dailyGame || dailyGameForDate();
+      const allMatched = n > 0 && correctCount === n;
+      const nick = game.nickname ? ` · ${game.nickname}` : '';
+      el.newsCard.dataset.bucket = allMatched ? 'masterclass' : correctCount > 0 ? 'solid' : 'blown';
+      el.newsKicker.textContent = `DAILY GAME · ${formatDailyDate(game.date)}`;
+      el.summaryHeadline.textContent = n === 1
+        ? (correctCount === 1 ? 'You matched the real call' : 'You missed the real call')
+        : `You matched ${correctCount} of ${n} real calls`;
+      el.summarySub.textContent = `${game.matchup}${nick}`;
+      el.newsStamp.hidden = true;
+    } else {
+      el.newsCard.dataset.bucket = selected.bucket;
+      el.newsKicker.textContent = selected.kicker;
+      el.summaryHeadline.textContent = selected.headline;
+      el.summarySub.textContent = `ACC: ${Math.round(accuracy)}% | HEAT: ${heat}% | REPLAY PENALTIES: ${replayPenalties}`;
+      el.summaryNote.textContent = isRiot
+        ? 'Shift ended early · Composite = accuracy × 70% + pace × 30% − 25.'
+        : 'Composite = accuracy × 70% + pace × 30%.';
+      el.newsStamp.hidden = !isRiot;
+      el.summaryScore.textContent = formatScore(state.score);
+      el.summaryScore.classList.toggle('neg', state.score < 0);
+      el.summaryAccuracy.textContent = `${Math.round(accuracy)}%`;
+      el.summaryPace.textContent = String(Math.round(pace));
+      el.summaryRating.textContent = String(composite);
+      el.summaryGrade.textContent = letter;
+      el.ratingRing.style.setProperty('--rating', String(composite));
+    }
 
     buildCallLog(results);
 
-    if (!state.headlineSaved) {
-      state.headlineSaved = true;
-      addRecentHeadline(selected);
-    }
-
     if (state.mode === 'career') {
+      if (!state.headlineSaved) {
+        state.headlineSaved = true;
+        addRecentHeadline(selected);
+      }
       if (!state.careerRecorded) {
         state.careerUpdate = applyCareerResult({
           composite, correctCount, calls: n, isRiot: !!isRiot,
@@ -2963,12 +3252,14 @@
         state.careerRecorded = true;
       }
       renderCareerResult(state.careerUpdate);
-      el.nextShiftBtn.textContent = career.tier === TIERS.length - 1 ? 'PLAY CHAMPIONSHIP' : 'PLAY NEXT WEEK';
+      el.nextShiftBtn.textContent = career.tier === TIERS.length - 1 ? 'PLAY SUPER BOWL' : 'PLAY NEXT WEEK';
     } else {
-      saveCareer();
-      updateCareerUI();
+      const game = state.dailyGame || dailyGameForDate();
+      saveDailyRecord({ date: localDateKey(), gameId: game.id, matched: correctCount, total: n });
+      updateDailyCard();
       el.careerResult.hidden = true;
-      el.nextShiftBtn.textContent = 'PLAY NEXT SHIFT';
+      el.nextShiftBtn.textContent = 'BACK TO MENU';
+      el.callLog.open = true;
     }
 
     el.liveDeck.hidden = true;
@@ -3073,8 +3364,12 @@
   // Input bindings
   // ===========================================================================
   el.careerBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift('career'); });
-  el.startBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift('quick'); });
-  el.nextShiftBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(state.mode); });
+  el.dailyBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift('daily'); });
+  el.nextShiftBtn.addEventListener('click', () => {
+    Sound.init(); Sound.resume();
+    if (state.mode === 'daily') returnToIntro();
+    else startShift('career');
+  });
   el.replayBtn.addEventListener('click', enterReplay);
   el.camPill.addEventListener('click', toggleCamera);
 
@@ -3343,12 +3638,15 @@
 
   function drawPlayerShadow(c, p) {
     const hop = p.hop || 0;
+    const look = playerLook(p);
     c.save();
     c.translate(p.x + 0.42 + hop * 0.34, p.y + 0.5 + hop * 0.44);
     c.rotate(p.facing || 0);
-    c.globalAlpha = clamp(0.38 - hop * 0.07, 0.2, 0.4);
     c.fillStyle = '#000';
-    c.beginPath(); c.ellipse(0, 0, 0.6 + hop * 0.12, 0.38 + hop * 0.08, 0, 0, TAU); c.fill();
+    c.globalAlpha = clamp(0.17 - hop * 0.04, 0.08, 0.18);
+    c.beginPath(); c.ellipse(-0.04, 0.02, 0.78 + hop * 0.13, 0.48 * look.bulk + hop * 0.08, 0, 0, TAU); c.fill();
+    c.globalAlpha = clamp(0.25 - hop * 0.055, 0.11, 0.27);
+    c.beginPath(); c.ellipse(0, 0, 0.55 * look.length, 0.34 * look.bulk, 0, 0, TAU); c.fill();
     c.restore();
   }
 
@@ -3362,19 +3660,47 @@
     c.restore();
   }
 
-  function paintShoe(c, team) {
-    c.beginPath(); c.ellipse(0, 0, SHOE_LEN / 2, SHOE_LEN * 0.23, 0, 0, TAU);
-    c.fillStyle = '#111418'; c.fill();
-    c.lineWidth = 0.042; c.strokeStyle = 'rgba(238,234,222,.6)'; c.stroke();
-    c.beginPath(); c.ellipse(0.125, 0, 0.1, 0.085, 0, 0, TAU);
-    c.fillStyle = team.accent; c.fill();
-    c.lineWidth = 0.03; c.strokeStyle = 'rgba(7,10,8,.8)'; c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 0.03; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(-0.14, 0.068); c.lineTo(0.02, 0.068); c.stroke();
+  const PLAYER_SKIN = ['#F2C6A0', '#DFA97C', '#C58A5E', '#A76C45', '#855334', '#633D24'];
+
+  function playerLook(p) {
+    const num = parseInt(p.number, 10) || 0;
+    const isLine = num >= 50 && num <= 79;
+    const isQb = p.id === 'qb' || num === 7 || num === 12;
+    const seed = (num * 7 + String(p.id || '').length * 3) % 5;
+    return {
+      kind: isLine ? 'line' : isQb ? 'qb' : 'skill',
+      bulk: isLine ? 1.14 : isQb ? 1.0 : 0.95,
+      length: isLine ? 0.93 : isQb ? 1.0 : 1.03,
+      helmetR: isLine ? 0.31 : isQb ? 0.30 : 0.288,
+      armW: isLine ? 0.17 : isQb ? 0.155 : 0.145,
+      longSleeves: isLine || seed === 0,
+      wristTape: isQb || seed % 2 === 0,
+      towel: isQb || num === 21 || num === 22,
+      visor: isQb || seed === 1,
+      skin: PLAYER_SKIN[(num + (p.team === 'away' ? 2 : 0)) % PLAYER_SKIN.length]
+    };
   }
 
-  function drawShoeAt(c, x, y, angle, team) {
-    c.save(); c.translate(x, y); c.rotate(angle); paintShoe(c, team); c.restore();
+  function paintShoe(c, team) {
+    // Sole shadow + shaded cleat body.
+    c.beginPath(); c.ellipse(0.02, 0.03, SHOE_LEN * 0.5, SHOE_LEN * 0.25, 0, 0, TAU);
+    c.fillStyle = 'rgba(0,0,0,.3)'; c.fill();
+    c.beginPath(); c.ellipse(0, 0, SHOE_LEN / 2, SHOE_LEN * 0.23, 0, 0, TAU);
+    const g = c.createLinearGradient(-SHOE_LEN * 0.45, -SHOE_LEN * 0.2, SHOE_LEN * 0.45, SHOE_LEN * 0.2);
+    g.addColorStop(0, '#343A40'); g.addColorStop(0.45, '#14181D'); g.addColorStop(1, '#07090B');
+    c.fillStyle = g; c.fill();
+    c.lineWidth = 0.042; c.strokeStyle = 'rgba(238,234,222,.6)'; c.stroke();
+    // Team plate near the toe.
+    c.beginPath(); c.ellipse(0.125, 0, 0.1, 0.085, 0, 0, TAU);
+    c.fillStyle = team.accent; c.fill();
+    c.lineWidth = 0.03; c.strokeStyle = 'rgba(7,10,8,.85)'; c.stroke();
+    // Laces + upper highlight.
+    c.strokeStyle = 'rgba(245,242,232,.36)'; c.lineWidth = 0.022; c.lineCap = 'round';
+    for (const lx of [-0.075, -0.02]) {
+      c.beginPath(); c.moveTo(lx, -0.055); c.lineTo(lx, 0.055); c.stroke();
+    }
+    c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 0.03;
+    c.beginPath(); c.moveTo(-0.16, 0.07); c.lineTo(0.01, 0.07); c.stroke();
   }
 
   function torsoPath(c) {
@@ -3389,20 +3715,33 @@
     c.closePath();
   }
 
+  function drawLeg(c, hipX, hipY, footX, footY, side, team, look) {
+    const legW = 0.205 * look.bulk;
+    const dx = footX - hipX, dy = footY - hipY;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const bend = Math.min(len * 0.2, 0.16) * side;
+    const kx = hipX + dx * 0.52 + nx * bend;
+    const ky = hipY + dy * 0.52 + ny * bend;
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    // Dark silhouette around the padded pants leg.
+    c.beginPath(); c.moveTo(hipX, hipY); c.lineTo(kx, ky); c.lineTo(footX, footY);
+    c.strokeStyle = 'rgba(4,8,6,.94)'; c.lineWidth = legW + 0.065; c.stroke();
+    c.beginPath(); c.moveTo(hipX, hipY); c.lineTo(kx, ky); c.lineTo(footX, footY);
+    c.strokeStyle = team.pants; c.lineWidth = legW; c.stroke();
+  }
+
   function drawPlayer(c, p, sample) {
     const team = TEAM[p.team] || TEAM.home;
+    const look = playerLook(p);
     const hop = p.hop || 0;
     const facing = p.facing || 0;
     const phase = p.stride ?? 0;
     const bodyY = p.y - hop * 0.72;
-
-    if (p.feet) {
-      for (const f of p.feet) drawShoeAt(c, f.x, f.y, f.angle, team);
-    }
+    const cosF = Math.cos(facing), sinF = Math.sin(facing);
 
     const reachTarget = p.handTarget || sample.ball;
     const dx = reachTarget.x - p.x, dy = reachTarget.y - bodyY;
-    const cosF = Math.cos(facing), sinF = Math.sin(facing);
     const blx = dx * cosF + dy * sinF;
     const bly = -dx * sinF + dy * cosF;
 
@@ -3410,50 +3749,168 @@
     c.translate(p.x, bodyY);
     c.rotate(facing);
 
-    if (!p.feet) {
+    // Legs and cleats sit under the shoulder pads.
+    if (p.feet) {
+      const feet = p.feet.map(f => {
+        const fdx = f.x - p.x, fdy = f.y - bodyY;
+        return { flx: fdx * cosF + fdy * sinF, fly: -fdx * sinF + fdy * cosF, angle: f.angle || 0, side: 0 };
+      });
+      // Keep set feet on separate hips so the two legs do not overlap.
+      if (feet.length >= 2) {
+        const a = feet[0], b = feet[1];
+        if (a.fly * b.fly >= 0) {
+          const same = Math.sign(a.fly) || 1;
+          if (Math.abs(a.fly) >= Math.abs(b.fly)) { a.side = same; b.side = -same; }
+          else { b.side = same; a.side = -same; }
+        } else {
+          a.side = a.fly >= 0 ? 1 : -1;
+          b.side = b.fly >= 0 ? 1 : -1;
+        }
+        for (let i = 2; i < feet.length; i++) feet[i].side = i % 2 ? 1 : -1;
+      } else if (feet.length === 1) {
+        feet[0].side = feet[0].fly >= 0 ? 1 : -1;
+      }
+      for (const f of feet) {
+        drawLeg(c, -0.34 * look.length, 0.19 * look.bulk * f.side, f.flx, f.fly, f.side, team, look);
+        c.save();
+        c.translate(f.flx, f.fly); c.rotate(f.angle - facing);
+        paintShoe(c, team);
+        c.restore();
+      }
+    } else {
       const swing = Math.sin(phase);
       for (const s of [-1, 1]) {
-        const fx = -0.36 + 0.26 * swing * s, fy = 0.225 * s;
-        c.save(); c.translate(fx, fy); c.rotate(s * 0.11); paintShoe(c, team); c.restore();
+        const stride = swing * s;
+        const fx = (-0.72 + 0.16 * stride) * look.length;
+        const fy = (0.33 + 0.02 * stride) * s * look.bulk;
+        drawLeg(c, -0.34 * look.length, 0.19 * look.bulk * s, fx, fy, s, team, look);
+        c.save();
+        c.translate(fx, fy); c.rotate(s * (0.22 + 0.08 * stride));
+        paintShoe(c, team);
+        c.restore();
       }
     }
 
-    // Shoulder-pad torso
-    torsoPath(c);
-    const grad = c.createLinearGradient(-0.5, -0.45, 0.5, 0.45);
-    grad.addColorStop(0, team.jersey);
-    grad.addColorStop(1, team.jerseyDark);
-    c.fillStyle = grad; c.fill();
-    c.lineJoin = 'round'; c.lineWidth = 0.075; c.strokeStyle = 'rgba(5,10,8,.9)'; c.stroke();
-
-    // Shoulder seam highlight
-    c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 0.055; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(0.12, -0.33); c.quadraticCurveTo(0.24, 0, 0.12, 0.33); c.stroke();
-
-    // Jersey number
-    if (p.number) {
+    // Hanging towel tucked into the rear waistband.
+    if (look.towel) {
       c.save();
-      c.translate(-0.07, 0); c.rotate(-Math.PI / 2); c.scale(0.01, 0.01);
-      c.font = '900 48px "Arial Narrow", Arial, sans-serif';
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillStyle = team.number;
-      c.fillText(p.number, 0, 0);
+      c.translate(-0.61 * look.length, 0.25 * look.bulk);
+      c.rotate(0.14 + Math.sin(phase) * 0.08);
+      c.fillStyle = 'rgba(0,0,0,.28)';
+      c.beginPath(); c.ellipse(-0.02, 0.035, 0.17, 0.1, 0, 0, TAU); c.fill();
+      rr(c, -0.17, -0.09, 0.34, 0.18, 0.065);
+      c.fillStyle = '#F6F2E7'; c.fill();
+      c.lineWidth = 0.042; c.strokeStyle = 'rgba(6,10,8,.85)'; c.stroke();
+      c.strokeStyle = 'rgba(10,12,14,.24)'; c.lineWidth = 0.025;
+      c.beginPath(); c.moveTo(-0.07, -0.065); c.lineTo(-0.07, 0.065); c.stroke();
+      c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 0.025;
+      c.beginPath(); c.moveTo(-0.04, -0.06); c.lineTo(-0.04, 0.06); c.stroke();
       c.restore();
     }
 
-    // Helmet + center stripe + facemask
-    c.beginPath(); c.arc(0.5, 0, 0.29, 0, TAU);
-    c.fillStyle = '#111316'; c.fill();
-    c.lineWidth = 0.04; c.strokeStyle = 'rgba(255,255,255,.3)'; c.stroke();
-    c.save(); c.beginPath(); c.arc(0.5, 0, 0.285, 0, TAU); c.clip();
-    c.fillStyle = team.accent; c.fillRect(0.14, -0.062, 0.74, 0.124);
+    // Layered shoulder-pad torso.
+    c.save();
+    c.scale(look.length, look.bulk);
+    c.save();
+    torsoPath(c);
+    c.clip();
+    const grad = c.createLinearGradient(-0.58, -0.44, 0.52, 0.44);
+    grad.addColorStop(0, team.jerseyDark || team.jersey);
+    grad.addColorStop(0.36, team.jersey);
+    grad.addColorStop(0.74, team.jerseyLight || team.jersey);
+    grad.addColorStop(1, team.jersey);
+    c.fillStyle = grad; c.fillRect(-0.68, -0.56, 1.36, 1.12);
+    const rearShade = c.createLinearGradient(-0.6, 0, 0.15, 0);
+    rearShade.addColorStop(0, 'rgba(0,0,0,.22)');
+    rearShade.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = rearShade; c.fillRect(-0.68, -0.56, 1.36, 1.12);
+    // Inner rim shade.
+    torsoPath(c);
+    c.lineWidth = 0.075; c.strokeStyle = 'rgba(4,8,6,.34)'; c.stroke();
     c.restore();
-    c.strokeStyle = 'rgba(176,184,190,.8)'; c.lineWidth = 0.045; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(0.72, -0.15); c.lineTo(0.84, -0.1); c.moveTo(0.75, 0); c.lineTo(0.87, 0); c.moveTo(0.72, 0.15); c.lineTo(0.84, 0.1); c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 0.045;
-    c.beginPath(); c.arc(0.5, 0, 0.2, Math.PI * 1.05, Math.PI * 1.55); c.stroke();
+    torsoPath(c);
+    c.lineJoin = 'round'; c.lineWidth = 0.08; c.strokeStyle = 'rgba(5,10,8,.94)'; c.stroke();
+    // Pad seam.
+    c.strokeStyle = 'rgba(255,255,255,.32)'; c.lineWidth = 0.042; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0.17, -0.33); c.quadraticCurveTo(0.255, 0, 0.17, 0.33); c.stroke();
+    // Jersey number.
+    if (p.number) {
+      c.save();
+      c.translate(-0.06, 0); c.rotate(-Math.PI / 2); c.scale(0.01, 0.01);
+      c.font = '900 50px "Arial Narrow", Arial, sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = 'rgba(0,0,0,.3)';
+      c.fillText(String(p.number), 2.4, 2.6);
+      c.fillStyle = team.number;
+      c.lineWidth = 2; c.strokeStyle = 'rgba(4,8,10,.35)';
+      c.strokeText(String(p.number), 0, 0);
+      c.fillText(String(p.number), 0, 0);
+      c.restore();
+    }
+    c.restore();
 
-    // Arms + gloves
+    const helmetX = 0.5 * look.length;
+    const hr = look.helmetR;
+    // Team collar and neck roll under the helmet.
+    c.fillStyle = team.accent;
+    c.beginPath(); c.ellipse(helmetX - hr * 0.34, 0, hr * 0.86, hr * 1.07, 0, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(5,8,11,.9)';
+    c.beginPath(); c.ellipse(helmetX - hr * 0.42, 0, hr * 0.72, hr * 0.98, 0, 0, TAU); c.fill();
+
+    // Helmet shell, team stripe, visor and facemask.
+    c.save();
+    c.translate(helmetX, 0);
+    c.fillStyle = 'rgba(0,0,0,.36)';
+    c.beginPath(); c.ellipse(-hr * 0.12, hr * 0.11, hr * 1.05, hr, 0, 0, TAU); c.fill();
+    c.beginPath(); c.arc(0, 0, hr, 0, TAU);
+    const shell = c.createRadialGradient(-hr * 0.34, -hr * 0.4, hr * 0.08, 0, 0, hr * 1.05);
+    shell.addColorStop(0, '#515861'); shell.addColorStop(0.35, '#282D34');
+    shell.addColorStop(0.72, '#15191E'); shell.addColorStop(1, '#07090B');
+    c.fillStyle = shell; c.fill();
+    c.lineWidth = 0.05; c.strokeStyle = 'rgba(2,4,6,.95)'; c.stroke();
+    c.save();
+    c.beginPath(); c.arc(0, 0, hr - 0.012, 0, TAU); c.clip();
+    c.fillStyle = team.accent;
+    c.fillRect(-hr, -hr * 0.215, hr * 2, hr * 0.43);
+    c.fillStyle = 'rgba(255,255,255,.2)';
+    c.fillRect(-hr, -hr * 0.215, hr * 2, hr * 0.065);
+    c.fillStyle = 'rgba(0,0,0,.18)';
+    c.fillRect(-hr, hr * 0.165, hr * 2, hr * 0.065);
+    c.strokeStyle = 'rgba(255,255,255,.30)'; c.lineWidth = hr * 0.14; c.lineCap = 'round';
+    c.beginPath(); c.arc(0, 0, hr * 0.74, Math.PI * 1.08, Math.PI * 1.45); c.stroke();
+    c.restore();
+    // Ear holes.
+    for (const s of [-1, 1]) {
+      c.beginPath(); c.arc(-hr * 0.16, hr * 0.56 * s, hr * 0.105, 0, TAU);
+      c.fillStyle = '#0A0C0F'; c.fill();
+      c.lineWidth = 0.028; c.strokeStyle = 'rgba(255,255,255,.22)'; c.stroke();
+    }
+    // Rear bumper.
+    rr(c, -hr * 1.02, -hr * 0.2, hr * 0.11, hr * 0.4, hr * 0.045);
+    c.fillStyle = team.accent; c.fill();
+    c.lineWidth = 0.035; c.strokeStyle = 'rgba(2,4,6,.72)'; c.stroke();
+    if (look.visor) {
+      c.strokeStyle = 'rgba(9,16,23,.86)'; c.lineWidth = hr * 0.22; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(hr * 0.55, -hr * 0.28); c.quadraticCurveTo(hr * 0.82, 0, hr * 0.55, hr * 0.28); c.stroke();
+      c.strokeStyle = 'rgba(140,205,255,.22)'; c.lineWidth = hr * 0.055;
+      c.beginPath(); c.moveTo(hr * 0.65, -hr * 0.13); c.lineTo(hr * 0.7, -hr * 0.06); c.stroke();
+    }
+    const cage = () => {
+      c.beginPath();
+      c.moveTo(hr * 0.55, -hr * 0.54);
+      c.quadraticCurveTo(hr * 1.08, -hr * 0.48, hr * 1.22, -hr * 0.14);
+      c.moveTo(hr * 0.55, hr * 0.54);
+      c.quadraticCurveTo(hr * 1.08, hr * 0.48, hr * 1.22, hr * 0.14);
+      c.moveTo(hr * 0.58, 0); c.lineTo(hr * 1.3, 0);
+      c.moveTo(hr * 0.86, -hr * 0.48); c.lineTo(hr * 0.95, hr * 0.48);
+      c.moveTo(hr * 1.08, -hr * 0.34); c.lineTo(hr * 1.14, hr * 0.34);
+    };
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    cage(); c.strokeStyle = 'rgba(4,6,8,.92)'; c.lineWidth = 0.084; c.stroke();
+    cage(); c.strokeStyle = '#8F9BA4'; c.lineWidth = 0.038; c.stroke();
+    c.restore();
+
+    // Arms, sleeves, wrist tape and gloves.
     const pose = p.armPose || 'run';
     for (const s of [-1, 1]) {
       let hx, hy;
@@ -3467,21 +3924,92 @@
         const maxR = p.handTarget ? 1.32 : 1.16;
         if (len > maxR) { hx *= maxR / len; hy *= maxR / len; }
         hx = clamp(hx, 0.24, 1.32); hy = clamp(hy, -1.02, 1.02);
-      } else if (pose === 'reach') { hx = 0.86; hy = 0.28 * s; }
-      else if (pose === 'brace') { hx = 0.24; hy = 0.7 * s; }
-      else if (pose === 'down') { hx = 0.4 - 0.04 * s; hy = 0.42 * s; }
-      else { const ph = phase + (s > 0 ? Math.PI : 0); hx = 0.12 + 0.28 * Math.sin(ph); hy = 0.56 * s + 0.045 * Math.cos(ph); }
+      } else if (pose === 'reach') { hx = 0.86 * look.length; hy = 0.28 * look.bulk * s; }
+      else if (pose === 'brace') { hx = 0.24 * look.length; hy = 0.68 * look.bulk * s; }
+      else if (pose === 'down') { hx = 0.4 * look.length - 0.04 * s; hy = 0.42 * look.bulk * s; }
+      else {
+        const ph = phase + (s > 0 ? Math.PI : 0);
+        hx = 0.12 * look.length + 0.28 * Math.sin(ph);
+        hy = 0.56 * look.bulk * s + 0.045 * Math.cos(ph);
+      }
 
-      const shx = 0.14, shy = 0.34 * s;
+      const shx = 0.14 * look.length;
+      const shy = 0.335 * look.bulk * s;
+      const elbowOut = 0.11 * s * (0.82 + look.bulk * 0.18);
       const ex = shx + (hx - shx) * 0.5 + 0.07;
-      const ey = shy + (hy - shy) * 0.5 + 0.11 * s;
+      const ey = shy + (hy - shy) * 0.5 + elbowOut;
+      const adx = hx - ex, ady = hy - ey;
+      const alen = Math.hypot(adx, ady) || 1;
+      const ux = adx / alen, uy = ady / alen;
+      const wx = hx - ux * 0.1, wy = hy - uy * 0.1;
+      const armW = look.armW;
       c.lineCap = 'round'; c.lineJoin = 'round';
-      c.beginPath(); c.moveTo(shx, shy); c.lineTo(ex, ey); c.lineTo(hx, hy);
-      c.strokeStyle = 'rgba(5,10,8,.92)'; c.lineWidth = 0.23; c.stroke();
-      c.strokeStyle = team.jersey; c.lineWidth = 0.15; c.stroke();
-      c.beginPath(); c.arc(hx, hy, 0.115, 0, TAU);
-      c.fillStyle = team.accent; c.fill();
-      c.lineWidth = 0.045; c.strokeStyle = 'rgba(5,10,8,.92)'; c.stroke();
+
+      // Arm silhouette.
+      c.beginPath(); c.moveTo(shx, shy); c.lineTo(ex, ey); c.lineTo(wx, wy);
+      c.strokeStyle = 'rgba(4,8,6,.95)'; c.lineWidth = armW + 0.075; c.stroke();
+
+      // Upper sleeve and shoulder stripe.
+      c.beginPath(); c.moveTo(shx, shy); c.lineTo(ex, ey);
+      c.strokeStyle = team.jersey; c.lineWidth = armW; c.stroke();
+      const sdx = ex - shx, sdy = ey - shy;
+      const slen = Math.hypot(sdx, sdy) || 1;
+      c.beginPath();
+      c.moveTo(shx + sdx * 0.2, shy + sdy * 0.2);
+      c.lineTo(shx + sdx * 0.82, shy + sdy * 0.82);
+      c.strokeStyle = team.accent; c.lineWidth = armW * 0.32; c.lineCap = 'round'; c.stroke();
+      c.beginPath();
+      c.moveTo(shx + sdx * 0.36 - (sdy / slen) * armW * 0.2, shy + sdy * 0.36 + (sdx / slen) * armW * 0.2);
+      c.lineTo(shx + sdx * 0.82 - (sdy / slen) * armW * 0.2, shy + sdy * 0.82 + (sdx / slen) * armW * 0.2);
+      c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = armW * 0.16; c.stroke();
+      // Sleeve cuff band near the elbow.
+      c.beginPath();
+      c.moveTo(lerp(shx, ex, 0.7), lerp(shy, ey, 0.7));
+      c.lineTo(lerp(shx, ex, 0.95), lerp(shy, ey, 0.95));
+      c.strokeStyle = team.accent; c.lineWidth = armW * 0.96; c.lineCap = 'butt'; c.stroke();
+      c.lineCap = 'round';
+
+      // Elbow pad on linemen.
+      if (look.kind === 'line') {
+        c.beginPath(); c.arc(ex, ey, armW * 0.59, 0, TAU);
+        c.fillStyle = '#14181D'; c.fill();
+        c.lineWidth = 0.04; c.strokeStyle = 'rgba(4,8,6,.9)'; c.stroke();
+        c.beginPath(); c.arc(ex, ey, armW * 0.3, Math.PI * 1.05, Math.PI * 1.55);
+        c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 0.032; c.stroke();
+      }
+
+      // Forearm: long sleeve or bare arm.
+      c.beginPath(); c.moveTo(ex, ey); c.lineTo(wx, wy);
+      c.strokeStyle = look.longSleeves ? team.jerseyDark : look.skin;
+      c.lineWidth = armW * 0.82; c.stroke();
+      c.beginPath();
+      c.moveTo(ex - uy * armW * 0.2, ey + ux * armW * 0.2);
+      c.lineTo(wx - uy * armW * 0.2, wy + ux * armW * 0.2);
+      c.strokeStyle = 'rgba(255,255,255,.16)'; c.lineWidth = armW * 0.22; c.stroke();
+
+      if (look.wristTape) {
+        c.beginPath();
+        c.moveTo(lerp(ex, wx, 0.6), lerp(ey, wy, 0.6));
+        c.lineTo(lerp(ex, wx, 0.84), lerp(ey, wy, 0.84));
+        c.strokeStyle = 'rgba(246,242,232,.95)'; c.lineWidth = armW * 0.82; c.stroke();
+        c.beginPath();
+        c.moveTo(lerp(ex, wx, 0.7), lerp(ey, wy, 0.7));
+        c.lineTo(lerp(ex, wx, 0.74), lerp(ey, wy, 0.74));
+        c.strokeStyle = 'rgba(10,12,14,.35)'; c.lineWidth = armW * 0.84; c.stroke();
+      }
+
+      // Glove: back of hand and thumb.
+      c.save();
+      c.translate(hx, hy); c.rotate(Math.atan2(uy, ux));
+      c.fillStyle = team.accent;
+      c.strokeStyle = 'rgba(4,8,6,.94)'; c.lineWidth = 0.052; c.lineJoin = 'round';
+      c.beginPath(); c.ellipse(0.03, 0, 0.135, 0.105, 0, 0, TAU); c.fill(); c.stroke();
+      c.beginPath(); c.ellipse(0.005, -s * 0.105, 0.064, 0.054, 0, 0, TAU); c.fill(); c.stroke();
+      c.beginPath(); c.ellipse(0.02, -0.03, 0.082, 0.035, 0, 0, TAU);
+      c.fillStyle = 'rgba(255,255,255,.26)'; c.fill();
+      c.beginPath(); c.moveTo(-0.055, 0.025); c.lineTo(0.095, 0.025);
+      c.strokeStyle = 'rgba(0,0,0,.28)'; c.lineWidth = 0.026; c.stroke();
+      c.restore();
     }
     c.restore();
   }
@@ -4227,7 +4755,7 @@
     c.fillStyle = '#FFFFFF';
     c.font = `900 ${Math.max(9, Math.round(10 * u))}px "Arial Narrow", Arial, sans-serif`;
     c.textAlign = 'left'; c.textBaseline = 'middle';
-    c.fillText('CHAMPIONSHIP BROADCAST', x + 31 * u, y + 22 * u);
+    c.fillText('SUPER BOWL BROADCAST', x + 31 * u, y + 22 * u);
     c.fillStyle = 'rgba(255,255,255,.58)';
     c.font = `700 ${Math.max(7, Math.round(8 * u))}px Arial, sans-serif`;
     c.fillText('LIVE LOOK-IN · SIGNAL DELAY', x + 21 * u, y + 43 * u);

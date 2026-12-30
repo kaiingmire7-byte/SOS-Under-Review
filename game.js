@@ -18,6 +18,7 @@
   const smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
   const easeInOut = (t) => { t = clamp(t); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; };
   const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+  const easeOutBack = (t) => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
   const easeInQuad = (t) => { t = clamp(t); return t * t; };
   const lerpAngle = (a, b, t) => {
     let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
@@ -25,6 +26,7 @@
   };
   const formatScore = (n) => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
   const formatSigned = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const formatClock = (seconds) => {
     const s = Math.max(0, Math.floor(seconds));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -63,6 +65,15 @@
   const TEAM = {
     home: { name: 'HOME', jersey: '#F4F0E5', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C' },
     away: { name: 'AWAY', jersey: '#EC5A1B', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C' }
+  };
+
+  // Haptic helper: safe on devices without navigator.vibrate.
+  const Haptics = {
+    pulse(pattern) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
+      } catch (err) { /* haptics are optional */ }
+    }
   };
 
   // ---------------------------------------------------------------------------
@@ -1236,7 +1247,7 @@
 
       return {
         def, keyTime: key, replayStart, replayEnd, hitTimes: [engageT],
-        flagSpot: { x: handKey.x + 0.05, y: handKey.y + 0.35 },
+        flagSpot: { x: handKey.x + 0.98, y: handKey.y + 0.42 },
         cameras: [
           { name: 'WIDE', x: 96.0, y: 49.25, zoom: 1.65 },
           { name: 'TRENCH', x: 96.45, y: 49.65, zoom: 3.45 }
@@ -1615,7 +1626,7 @@
 
       return {
         def, keyTime: key, replayStart, replayEnd, hitTimes: [contactT],
-        flagSpot: { x: hitPoint.x + 0.08, y: hitPoint.y + 0.38 },
+        flagSpot: { x: hitPoint.x + 0.68, y: hitPoint.y + 0.62 },
         cameras: [
           { name: 'WIDE', x: 96.7, y: 47.15, zoom: 1.66 },
           { name: 'POCKET', x: 97.25, y: 47.25, zoom: 2.3 }
@@ -1959,8 +1970,25 @@
     t.variants[p.tier] = p;
   }
 
-  function buildShift() {
-    // Tier quotas: 3–4 tight borderline, 2–3 obvious traps, 3–5 standard
+  function buildCareerShift(tierIndex) {
+    const cfg = TIER_CONFIGS[clamp(Number(tierIndex) || 0, 0, TIERS.length - 1)];
+    const variantSlots = shuffled([
+      ...Array(cfg.mix.borderline).fill('tight'),
+      ...Array(cfg.mix.obvious).fill('obvious'),
+      ...Array(cfg.mix.standard).fill('standard')
+    ]);
+    // Each play type appears once, so back-to-back repeats cannot occur.
+    const arr = shuffled(PLAY_TYPES).map((t, i) => t.variants[variantSlots[i]]);
+    // Never open a fresh shift on a trap play.
+    if (arr[0].isObvious) {
+      const j = arr.findIndex(p => !p.isObvious);
+      if (j > 0) { const tmp = arr[0]; arr[0] = arr[j]; arr[j] = tmp; }
+    }
+    return arr;
+  }
+
+  function buildQuickShift() {
+    // Quick Shift quotas: 3–4 tight borderline, 2–3 obvious traps, 3–5 standard
     // borderline. Home-favored calls are balanced 4–6 against 4–6 away calls.
     let chosen = null;
     for (let attempt = 0; attempt < 1200 && !chosen; attempt++) {
@@ -2004,31 +2032,222 @@
     app, stage, canvas,
     score: $('#score'), streakBadge: $('#streakBadge'), contextPill: $('#contextPill'),
     heatMeter: $('#heatMeter'), heatFill: $('#heatFill'), heatPct: $('#heatPct'),
-    playLabel: $('#playLabel'), camPill: $('#camPill'), camLabel: $('#camLabel'), zoomChip: $('#zoomChip'),
+    playLabel: $('#playLabel'), camPill: $('#camPill'), camLabel: $('#camLabel'), frameBadge: $('#frameBadge'), zoomChip: $('#zoomChip'),
     feedback: $('#feedback'), feedbackKicker: $('#feedbackKicker'), feedbackTitle: $('#feedbackTitle'),
     feedbackSub: $('#feedbackSub'), feedbackPts: $('#feedbackPts'),
     clockFill: $('#clockFill'), liveDeck: $('#liveDeck'), replayDeck: $('#replayDeck'),
     replayBtn: $('#replayBtn'), scrubber: $('#scrubber'), scrubFill: $('#scrubFill'),
-    scrubKey: $('#scrubKey'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
-    startBtn: $('#startBtn'), nextShiftBtn: $('#nextShiftBtn'),
-    introOverlay: $('#introOverlay'), riotOverlay: $('#riotOverlay'), summaryOverlay: $('#summaryOverlay'),
-    newsKicker: $('#newsKicker'), summaryHeadline: $('#summaryHeadline'), summarySub: $('#summarySub'),
+    scrubKey: $('#scrubKey'), scrubPlayhead: $('#scrubPlayhead'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
+    startBtn: $('#startBtn'), careerBtn: $('#careerBtn'), nextShiftBtn: $('#nextShiftBtn'),
+    introOverlay: $('#introOverlay'), riotOverlay: $('#riotOverlay'), riotFlash: $('#riotFlash'), summaryOverlay: $('#summaryOverlay'),
+    newsCard: $('#newsCard'), newsKicker: $('#newsKicker'), summaryHeadline: $('#summaryHeadline'), summarySub: $('#summarySub'),
     newsStamp: $('#newsStamp'), summaryScore: $('#summaryScore'), summaryAccuracy: $('#summaryAccuracy'),
     summaryPace: $('#summaryPace'), summaryNote: $('#summaryNote'), ratingRing: $('#ratingRing'),
-    summaryGrade: $('#summaryGrade'), summaryRating: $('#summaryRating')
+    summaryGrade: $('#summaryGrade'), summaryRating: $('#summaryRating'),
+    careerWeek: $('#careerWeek'), careerTier: $('#careerTier'), careerPromoTarget: $('#careerPromoTarget'), careerSteps: $$('.career-step'),
+    careerRating: $('#careerRating'), careerAccuracy: $('#careerAccuracy'), careerHeadlines: $('#careerHeadlines'),
+    careerResult: $('#careerResult'), careerResultKicker: $('#careerResultKicker'),
+    careerResultTitle: $('#careerResultTitle'), careerResultTarget: $('#careerResultTarget'), careerResultSub: $('#careerResultSub'),
+    callLog: $('#callLog'), callLogCount: $('#callLogCount'), callLogList: $('#callLogList')
   };
   const verdictButtons = $$('.verdict-btn');
+
+  // ---------------------------------------------------------------------------
+  // Career ladder state (localStorage persistent)
+  // ---------------------------------------------------------------------------
+  const CAREER_KEY = 'underReviewCareerV1';
+  const TIERS = ['PRESEASON', 'REGIONAL', 'PRIMETIME', 'PLAYOFFS', 'CHAMPIONSHIP'];
+  const TIER_CONFIGS = {
+    0: { clockSec: 6.0, speed: 0.90, occlusion: 'none', mix: { borderline: 3, obvious: 3, standard: 4 }, replayPenaltyPts: -75, replayHeatDelta: 10, heatMult: 0.75, startHeat: 0, promoTarget: 75 },
+    1: { clockSec: 5.0, speed: 1.00, occlusion: 'pan', mix: { borderline: 4, obvious: 3, standard: 3 }, replayPenaltyPts: -100, replayHeatDelta: 15, heatMult: 1.00, startHeat: 0, promoTarget: 80 },
+    2: { clockSec: 4.5, speed: 1.05, occlusion: 'sightline', mix: { borderline: 6, obvious: 2, standard: 2 }, replayPenaltyPts: -150, replayHeatDelta: 20, heatMult: 1.25, startHeat: 15, promoTarget: 85 },
+    3: { clockSec: 4.0, speed: 1.10, occlusion: 'tight-cut', mix: { borderline: 7, obvious: 2, standard: 1 }, replayPenaltyPts: -200, replayHeatDelta: 25, heatMult: 1.50, startHeat: 25, promoTarget: 88 },
+    4: { clockSec: 3.5, speed: 1.15, occlusion: 'broadcast-block', mix: { borderline: 8, obvious: 2, standard: 0 }, replayPenaltyPts: -250, replayHeatDelta: 30, heatMult: 1.75, startHeat: 30, promoTarget: 90 }
+  };
+  const QUICK_CONFIG = {
+    clockSec: 5.0, speed: 1.0, occlusion: 'none',
+    replayPenaltyPts: -100, replayHeatDelta: 15, heatMult: 1.0, startHeat: 12
+  };
+  const HEADLINE_BANK = {
+    masterclass: [
+      { kicker: "PERFECT STRIPE", headline: "Crew Calls Flawless Game Under the Lights" },
+      { kicker: "ICE IN THE WHISTLE", headline: "Ref Nails Every Bang-Bang Call, Zero Delays" },
+      { kicker: "BOOTH UNUSED", headline: "Unstoppable Pace, Unquestioned Accuracy" },
+      { kicker: "PLAYOFF READY", headline: "League Office Praises Textbook Officiating" },
+      { kicker: "NOTHING TO REVIEW", headline: "Stripes Steal the Show Without Throwing a Fit" }
+    ],
+    solid: [
+      { kicker: "CLEAN & QUICK", headline: "Crew Keeps Game Moving, Survives Late Scare" },
+      { kicker: "REPLAY SAVES THE DAY", headline: "Tight Finish Handled Properly by the Booth" },
+      { kicker: "BY THE BOOK", headline: "Solid Work on the Sideline and Goal Line" },
+      { kicker: "NO EXCUSES", headline: "Coaches Grumble, Tape Backs the Crew" }
+    ],
+    blown: [
+      { kicker: "BLIND JUSTICE", headline: "Missed Call Stains Fourth-Quarter Finish" },
+      { kicker: "LEFT IT ON THE TURF", headline: "Costly Late Blunder Decides the Outcome" },
+      { kicker: "UNDER FIRE", headline: "League Office Promises 'Full Review' of Crew" },
+      { kicker: "SLOW & SLOPPY", headline: "Unnecessary Replays Stall Out Primetime Clash" },
+      { kicker: "PHANTOM WHISTLE", headline: "Fans Fume After Brutal Missed Turnaround" }
+    ],
+    bottlegate: [
+      { kicker: "BOTTLEGATE", headline: "Cups Rain Down as Crowd Snaps at Crew" },
+      { kicker: "DELAYED IN CHAOS", headline: "15-Minute Halts Follow Meltdown Over Blown Call" },
+      { kicker: "GARBAGE TIME", headline: "Turf Buried in Debris After Controversial Whistle" },
+      { kicker: "STADIUM BOILS OVER", headline: "Security Shields Stripes From Flying Bottles" }
+    ],
+    fieldStorm: [
+      { kicker: "CREW ESCORTED OFF", headline: "Fans Storm Turf After Disastrous Call" },
+      { kicker: "GAME SUSPENDED", headline: "Security Steps In as Officiating Collapses" },
+      { kicker: "TOTAL MUTINY", headline: "Home Crowd Takes Over Field Following Goal-Line Rob" },
+      { kicker: "DEMOTED ON SIGHT", headline: "League Yanks Crew After Full-Blown Riot" }
+    ]
+  };
+
+  function defaultCareer() {
+    return { week: 1, tier: 0, ratingSum: 0, ratingShifts: 0, correct: 0, calls: 0, headlines: [] };
+  }
+  function loadCareer() {
+    const base = defaultCareer();
+    try {
+      const raw = localStorage.getItem(CAREER_KEY);
+      if (!raw) return base;
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== 'object') return base;
+      base.week = Math.max(1, Math.floor(Number(data.week) || 1));
+      base.tier = clamp(Math.floor(Number(data.tier) || 0), 0, TIERS.length - 1);
+      base.ratingSum = Math.max(0, Number(data.ratingSum) || 0);
+      base.ratingShifts = Math.max(0, Math.floor(Number(data.ratingShifts) || 0));
+      base.correct = Math.max(0, Math.floor(Number(data.correct) || 0));
+      base.calls = Math.max(0, Math.floor(Number(data.calls) || 0));
+      base.headlines = Array.isArray(data.headlines) ? data.headlines.map(h => {
+        if (typeof h === 'string') return { kicker: '', headline: h };
+        if (h && typeof h === 'object' && typeof h.headline === 'string') {
+          return { kicker: typeof h.kicker === 'string' ? h.kicker : '', headline: h.headline };
+        }
+        return null;
+      }).filter(Boolean).slice(0, 3) : [];
+      return base;
+    } catch (err) { return base; }
+  }
+  function saveCareer() {
+    try { localStorage.setItem(CAREER_KEY, JSON.stringify(career)); } catch (err) { /* storage may be unavailable */ }
+  }
+  let career = loadCareer();
+  function careerCumulativeRating() {
+    return career.ratingShifts ? Math.round(clamp(career.ratingSum / career.ratingShifts, 0, 100)) : 0;
+  }
+  function careerAccuracy() {
+    return career.calls ? Math.round(100 * career.correct / career.calls) : 0;
+  }
+  function updateCareerUI() {
+    el.careerWeek.textContent = career.tier === TIERS.length - 1 ? 'CHAMPIONSHIP' : `WEEK ${career.week}`;
+    el.careerTier.textContent = TIERS[career.tier];
+    const cfg = TIER_CONFIGS[career.tier];
+    el.careerPromoTarget.textContent = career.tier < TIERS.length - 1
+      ? `NEXT PROMO TARGET ${cfg.promoTarget}`
+      : `TOP TIER TARGET ${cfg.promoTarget}`;
+    for (const step of el.careerSteps) {
+      const idx = Number(step.dataset.tier);
+      step.classList.toggle('on', idx === career.tier);
+      step.classList.toggle('done', idx < career.tier);
+    }
+    el.careerRating.innerHTML = `${careerCumulativeRating()}<span>/100</span>`;
+    el.careerAccuracy.innerHTML = `${careerAccuracy()}<span>%</span>`;
+    if (career.headlines.length) {
+      el.careerHeadlines.innerHTML = career.headlines.map(h => {
+        const kicker = h.kicker ? `<span class="career-headline-kicker">${escapeHtml(h.kicker)}</span> · ` : '';
+        const label = h.kicker ? `${h.kicker} · ${h.headline}` : h.headline;
+        return `<div class="career-headline" title="${escapeHtml(label)}">${kicker}${escapeHtml(h.headline)}</div>`;
+      }).join('');
+    } else {
+      el.careerHeadlines.innerHTML = '<span class="career-empty">No games yet. Start your first week.</span>';
+    }
+  }
+  function applyCareerResult(info) {
+    const prevTier = info.playedTier;
+    const promoTarget = TIER_CONFIGS[prevTier].promoTarget;
+    let newTier = prevTier;
+    let status = 'held';
+    if (info.isRiot) {
+      newTier = Math.max(0, prevTier - 1);
+      status = 'suspended';
+    } else if (info.composite >= promoTarget) {
+      if (prevTier < TIERS.length - 1) { newTier = prevTier + 1; status = 'promoted'; }
+      else { newTier = TIERS.length - 1; status = 'top'; }
+    } else if (info.composite >= promoTarget - 5) {
+      newTier = prevTier;
+      status = 'held';
+    } else if (prevTier > 0) {
+      newTier = prevTier - 1;
+      status = 'demoted';
+    } else {
+      newTier = 0;
+      status = 'warning';
+    }
+    career.tier = newTier;
+    career.week = info.playedWeek + 1;
+    career.ratingSum += clamp(info.composite, 0, 100);
+    career.ratingShifts += 1;
+    career.correct += info.correctCount;
+    career.calls += info.calls;
+    saveCareer();
+    updateCareerUI();
+    return {
+      status, fromTier: prevTier, toTier: newTier, rating: info.composite,
+      careerAccuracy: careerAccuracy(),
+      weekTag: info.weekTag, composite: careerCumulativeRating(),
+      promoTarget, nextTarget: TIER_CONFIGS[newTier].promoTarget
+    };
+  }
+  function addRecentHeadline(entry) {
+    career.headlines.unshift({ kicker: String(entry.kicker || ''), headline: String(entry.headline || '') });
+    career.headlines = career.headlines.slice(0, 3);
+  }
+  function renderCareerResult(upd) {
+    const titles = {
+      suspended: 'SUSPENDED / DEMOTED',
+      promoted: `PROMOTED TO ${TIERS[upd.toTier]}`,
+      top: 'CHAMPIONSHIP FORM',
+      held: `SPOT HELD · ${TIERS[upd.toTier]}`,
+      demoted: `DEMOTED TO ${TIERS[upd.toTier]}`,
+      warning: `ON NOTICE · ${TIERS[upd.toTier]}`
+    };
+    const target = upd.promoTarget;
+    const holdFloor = target - 5;
+    const notes = {
+      suspended: upd.toTier < upd.fromTier ? 'Bottlegate ends the week · final rating includes the −25 penalty' : 'Bottlegate ends the week · final rating includes the −25 penalty · bottom tier',
+      promoted: `${target}+ rating promotes to ${TIERS[upd.toTier]}`,
+      top: `${target}+ rating at the top tier`,
+      held: `${holdFloor}–${target - 1} rating keeps your ${TIERS[upd.toTier]} spot`,
+      demoted: `Under ${holdFloor} rating drops to ${TIERS[upd.toTier]}`,
+      warning: `Under ${holdFloor} rating · already at the bottom tier`
+    };
+    el.careerResult.hidden = false;
+    el.careerResult.dataset.status = upd.status;
+    el.careerResultKicker.textContent = `CAREER · ${upd.weekTag}`;
+    el.careerResultTitle.textContent = titles[upd.status] || titles.held;
+    el.careerResultTarget.textContent = upd.toTier === TIERS.length - 1
+      ? `NEXT PROMO TARGET: ${upd.nextTarget} · TOP TIER`
+      : `NEXT PROMO TARGET: ${upd.nextTarget}`;
+    el.careerResultSub.textContent = `Final rating ${upd.rating} · ${notes[upd.status]} · Career ${upd.composite}/100 · ${upd.careerAccuracy}% accuracy`;
+  }
+  updateCareerUI();
 
   const state = {
     phase: 'intro',
     plays: [], playIndex: 0, current: null, scenario: null,
-    score: 0, streak: 0, heat: 12, quarterSeconds: 42,
-    clockMax: 5, clock: 5, liveTime: 0, hitStop: 0, shake: 0,
+    score: 0, streak: 0,     heat: 12, quarterSeconds: 42,
+    mode: 'quick', careerRecorded: false, headlineSaved: false, careerUpdate: null,
+    clockMax: 5, clock: 5, liveTime: 0, hitStop: 0, hitShake: 0, hitShakeDir: { x: 1, y: 0.35 }, shake: 0,
     replayProgress: 0, cameraMode: 0, zoom2x: false, zoomFocus: null,
     results: [], lastOutcome: null, resolvedTimer: 0, resolvedKind: null, pendingRiot: false,
-    ambientDebris: [], debrisTimer: 0.65, debrisSeq: 1,
-    flagToss: null, riot: null
+    ambientDebris: [], debrisTimer: 1.2, debrisSeq: 1,
+    flagToss: null, refSignal: null, scrubActive: 0, riot: null
   };
+
+  function activeTierConfig() {
+    return state.mode === 'career' ? TIER_CONFIGS[clamp(career.tier, 0, TIERS.length - 1)] : QUICK_CONFIG;
+  }
 
   let previewScenario = null;
   let scrubDragId = null;
@@ -2043,9 +2262,9 @@
   }
 
   function clockMaxFor(heat) {
-    if (heat >= 70) return 4.0;
-    if (heat >= 40) return 4.5;
-    return 5.0;
+    const cfg = activeTierConfig();
+    const heatDrop = (heat >= 40 ? 0.5 : 0) + (heat >= 70 ? 0.5 : 0);
+    return Math.max(2.0, cfg.clockSec - heatDrop);
   }
 
   function syncCrowd() { Sound.setCrowd(state.heat, state.phase); }
@@ -2056,6 +2275,10 @@
     const replaying = phase === 'replay';
     el.camPill.classList.toggle('is-visible', replaying);
     el.zoomChip.classList.toggle('is-visible', replaying && state.zoom2x);
+    if (!replaying) {
+      el.frameBadge.classList.remove('is-visible');
+      state.scrubActive = 0;
+    }
     syncCrowd();
   }
 
@@ -2162,6 +2385,53 @@
     state.flagToss = { t: 0, tx, ty };
   }
 
+  // On-field referee signals for non-flag verdicts. They render for ~0.95s
+  // directly over the stage during the resolved beat.
+  function signalKindForLabel(label) {
+    if (/^FLAG:/.test(label)) return 'flag';
+    if (label === 'TOUCHDOWN' || label === 'CATCH / TD') return 'touchdown';
+    if (label === 'INCOMPLETE' || label === 'NO FLAG' || label === 'CATCH / INCOMPLETE') return 'incomplete';
+    if (label === 'FUMBLE' || label === 'TURNOVER' || label === 'INTERCEPTION') return 'turnover';
+    return 'whistle';
+  }
+
+  function signalCaptionFor(kind, label) {
+    if (kind === 'touchdown') return 'TOUCHDOWN';
+    if (kind === 'whistle') return `WHISTLE · ${label}`;
+    return label;
+  }
+
+  function triggerRefSignal(label, sc, play) {
+    const kind = signalKindForLabel(label);
+    const ks = sc.sample(sc.keyTime);
+    const ball = ks.ball;
+    const players = ks.players || [];
+    const nearestTo = (list, pt) => {
+      let best = null, bestD = Infinity;
+      for (const pl of list) {
+        const d = Math.hypot(pl.x - pt.x, pl.y - pt.y);
+        if (d < bestD) { bestD = d; best = pl; }
+      }
+      return best;
+    };
+    const carrier = nearestTo(players, ball) || players[0] || { x: ball.x, y: ball.y, team: 'home' };
+    let target = { x: ball.x, y: ball.y };
+    let team = null;
+    if (kind === 'turnover') {
+      team = label === 'TURNOVER' ? 'home' : 'away';
+      const recover = nearestTo(players.filter(pl => pl.team === team), ball);
+      if (recover) target = { x: recover.x, y: recover.y };
+    }
+    state.refSignal = {
+      kind, label,
+      caption: signalCaptionFor(kind, label),
+      ball: { x: ball.x, y: ball.y },
+      carrier: { x: carrier.x, y: carrier.y },
+      target,
+      team, t: 0
+    };
+  }
+
   function showFeedback(o) {
     el.feedback.dataset.kind = o.kind;
     el.feedbackKicker.textContent = o.kicker;
@@ -2186,8 +2456,20 @@
     const t = sc.replayStart + p * (sc.replayEnd - sc.replayStart);
     el.scrubReadout.textContent = `${t.toFixed(2)}s`;
     el.scrubber.setAttribute('aria-valuenow', String(Math.round(p * 100)));
-    const kp = clamp((sc.keyTime - sc.replayStart) / (sc.replayEnd - sc.replayStart), 0, 1);
-    el.scrubKey.style.left = `${kp * 100}%`;
+    // Neutral 0.8-second decision window band + tick cluster (no exact answer tick).
+    const span = Math.max(0.2, sc.replayEnd - sc.replayStart);
+    const kp = clamp((sc.keyTime - sc.replayStart) / span, 0, 1);
+    const winW = clamp(0.8 / span, 0.14, 0.58);
+    const winL = clamp(kp - winW / 2, 0, 1 - winW);
+    el.scrubKey.style.left = `${winL * 100}%`;
+    el.scrubKey.style.width = `${winW * 100}%`;
+    el.scrubPlayhead.style.left = `${p * 100}%`;
+  }
+
+  function markScrubbing(hold = 0.55) {
+    if (state.phase !== 'replay') return;
+    state.scrubActive = Math.max(state.scrubActive, hold);
+    el.frameBadge.classList.add('is-visible');
   }
 
   function setReplayProgress(p) {
@@ -2210,8 +2492,12 @@
     state.zoom2x = false;
     state.zoomFocus = null;
     state.hitStop = 0;
+    state.hitShake = 0;
     state.shake = 0;
     state.flagToss = null;
+    state.refSignal = null;
+    state.scrubActive = 0;
+    el.frameBadge.classList.remove('is-visible');
     state.liveTime = state.scenario.replayStart;
     el.liveDeck.hidden = true;
     el.replayDeck.hidden = false;
@@ -2220,6 +2506,7 @@
     setPhase('replay');
     updateReplayUI();
     Sound.shutter();
+    Haptics.pulse(26);
   }
 
   function toggleCamera() {
@@ -2268,7 +2555,12 @@
     state.clock = state.clockMax;
     state.liveTime = 0;
     state.hitStop = 0;
+    state.hitShake = 0;
     state.shake = 0;
+    state.flagToss = null;
+    state.refSignal = null;
+    state.scrubActive = 0;
+    el.frameBadge.classList.remove('is-visible');
     state.replayProgress = 0;
     state.cameraMode = 0;
     state.zoom2x = false;
@@ -2278,8 +2570,7 @@
     state.pendingRiot = false;
     state.lastOutcome = null;
     state.ambientDebris = [];
-    state.debrisTimer = 0.65;
-    state.flagToss = null;
+    state.debrisTimer = 1.2;
 
     hideFeedback();
     updateContextPill();
@@ -2292,21 +2583,31 @@
     flashPlayLabel(state.current.label);
   }
 
-  function startShift() {
+  function startShift(mode = 'quick') {
     Sound.init();
     Sound.resume();
-    state.plays = buildShift();
+    state.mode = mode === 'career' ? 'career' : 'quick';
+    state.careerRecorded = false;
+    state.headlineSaved = false;
+    state.careerUpdate = null;
+    el.careerResult.hidden = true;
+    state.plays = state.mode === 'career' ? buildCareerShift(career.tier) : buildQuickShift();
     state.playIndex = 0;
     state.score = 0;
     state.streak = 0;
-    state.heat = 12;
+    state.heat = activeTierConfig().startHeat;
     state.results = [];
     state.lastOutcome = null;
     state.pendingRiot = false;
     state.ambientDebris = [];
-    state.debrisTimer = 0.65;
+    state.debrisTimer = 1.2;
     state.riot = null;
     state.flagToss = null;
+    state.refSignal = null;
+    state.hitShake = 0;
+    state.hitStop = 0;
+    state.scrubActive = 0;
+    el.frameBadge.classList.remove('is-visible');
     state.shake = 0;
     state.zoom2x = false;
     state.zoomFocus = null;
@@ -2323,9 +2624,10 @@
   // Scoring + outcome rules
   //   Live correct ............ +300 × streak, Heat −10
   //   Replay correct .......... +150 × streak, Heat −5   (borderline only)
-  //   Replay on obvious ....... −100, pace break (streak reset), Heat +15
+  //   Replay on obvious ....... tier.replayPenaltyPts, pace break, Heat +replayHeatDelta
   //   Live wrong / no call .... −250, streak reset, Heat +30 against home / +15 for home
   //   Replay wrong ............ −400, streak reset, Heat +40
+  //   Career tiers multiply every positive Heat gain by tier.heatMult (cap 100%).
   // ===========================================================================
   function resolveCall(choice, opts = {}) {
     if (state.phase !== 'live' && state.phase !== 'replay') return;
@@ -2340,33 +2642,35 @@
     const elapsed = state.clockMax - state.clock;
     const speedScore = clamp(100 - 30 * clamp(elapsed / state.clockMax, 0, 1), 0, 100);
 
-    let kind, scoreDelta = 0, heatDelta = 0, pace = 0;
+    const tierCfg = activeTierConfig();
+    let kind, scoreDelta = 0, baseHeatDelta = 0, heatDelta = 0, pace = 0;
     let newStreak = prevStreak;
 
     if (mode === 'replay' && play.isObvious) {
       kind = 'unnecessary';
-      scoreDelta = -100; heatDelta = 15; newStreak = 0; pace = 10;
+      scoreDelta = tierCfg.replayPenaltyPts; baseHeatDelta = tierCfg.replayHeatDelta; newStreak = 0; pace = 10;
     } else if (mode === 'replay') {
       if (correct) {
         kind = 'correct';
         newStreak = prevStreak + 1;
         scoreDelta = Math.round(150 * streakMultiplier(newStreak));
-        heatDelta = -5; pace = 64;
+        baseHeatDelta = -5; pace = 64;
       } else {
         kind = 'wrong';
-        newStreak = 0; scoreDelta = -400; heatDelta = 40; pace = 54;
+        newStreak = 0; scoreDelta = -400; baseHeatDelta = 40; pace = 54;
       }
     } else if (correct) {
       kind = 'correct';
       newStreak = prevStreak + 1;
       scoreDelta = Math.round(300 * streakMultiplier(newStreak));
-      heatDelta = -10; pace = speedScore;
+      baseHeatDelta = -10; pace = speedScore;
     } else {
       kind = timedOut ? 'timeout' : 'wrong';
       newStreak = 0; scoreDelta = -250; pace = timedOut ? 0 : speedScore;
-      heatDelta = play.homeTeamFavored ? 30 : 15;
+      baseHeatDelta = play.homeTeamFavored ? 30 : 15;
     }
 
+    heatDelta = baseHeatDelta > 0 ? baseHeatDelta * tierCfg.heatMult : baseHeatDelta;
     const newHeat = clamp(prevHeat + heatDelta, 0, 100);
     state.score += scoreDelta;
     state.streak = newStreak;
@@ -2385,7 +2689,9 @@
     const chosenLabel = chosen == null ? 'NO CALL' : play.verdictOptions[chosen];
     const mult = streakMultiplier(newStreak);
     let kicker = '', title = '', sub = '';
-    const heatText = `Heat ${heatDelta >= 0 ? '+' : '−'}${Math.abs(heatDelta)}%`;
+    const heatAbs = Math.abs(heatDelta);
+    const heatAbsText = Number.isInteger(heatAbs) ? String(heatAbs) : heatAbs.toFixed(1);
+    const heatText = `Heat ${heatDelta >= 0 ? '+' : '−'}${heatAbsText}%`;
     if (kind === 'correct') {
       if (mode === 'replay') {
         kicker = 'REPLAY CONFIRMED';
@@ -2410,21 +2716,31 @@
     }
 
     state.hitStop = 0;
+    state.hitShake = 0;
     state.shake = newHeat >= 100 ? 1.35 : 0.95;
     state.flagToss = null;
-    if (chosen != null && /^FLAG:/.test(play.verdictOptions[chosen])) triggerFlagToss(state.scenario);
+    state.refSignal = null;
+    if (chosen != null) {
+      const selectedLabel = play.verdictOptions[chosen];
+      if (/^FLAG:/.test(selectedLabel)) triggerFlagToss(state.scenario);
+      else triggerRefSignal(selectedLabel, state.scenario, play);
+    }
     setDeck(mode === 'replay' ? 'replay' : 'live');
     setPhase('resolved');
     showFeedback({ kind, kicker, title, sub, points: scoreDelta });
 
-    if (newHeat >= 100) state.resolvedTimer = 0.95;
+    if (newHeat >= 100) state.resolvedTimer = 1.05;
     else state.resolvedTimer = kind === 'correct' ? 1.55 : 1.8;
     state.resolvedKind = kind;
     state.pendingRiot = newHeat >= 100;
 
     Sound.whistle();
+    Haptics.pulse(32);
     if (kind === 'correct') Sound.confirm(0.11);
-    else Sound.buzz(0.05);
+    else {
+      Sound.buzz(0.05);
+      Haptics.pulse([55, 35, 80]);
+    }
   }
 
   // ===========================================================================
@@ -2436,16 +2752,16 @@
     const d = {
       id: state.debrisSeq++,
       kind: Math.random() < 0.58 ? 'bottle' : 'cup',
-      nx0: fromLeft ? -0.09 : 1.09,
-      ny0: 0.08 + Math.random() * 0.36,
-      nx1: fromLeft ? 0.03 + Math.random() * 0.19 : 0.78 + Math.random() * 0.19,
-      ny1: 0.56 + Math.random() * 0.28,
-      age: 0, dur, peak: 70 + Math.random() * 100,
+      nx0: fromLeft ? -0.10 : 1.10,
+      ny0: 0.97 + Math.random() * 0.05,
+      nx1: fromLeft ? 0.06 + Math.random() * 0.18 : 0.76 + Math.random() * 0.18,
+      ny1: 0.56 + Math.random() * 0.24,
+      age: 0, dur, peak: 80 + Math.random() * 95,
       rot: Math.random() * TAU, spin: (Math.random() < 0.5 ? -1 : 1) * (4.5 + Math.random() * 5),
       scale: 0.82 + Math.random() * 0.38, bounceH: 10 + Math.random() * 16, life: dur + 2.3
     };
     state.ambientDebris.push(d);
-    if (state.ambientDebris.length > 6) state.ambientDebris.shift();
+    if (state.ambientDebris.length > 4) state.ambientDebris.shift();
   }
 
   function updateAmbientDebris(dt, allowSpawn) {
@@ -2455,7 +2771,7 @@
       if (state.debrisTimer <= 0) {
         spawnAmbientDebris();
         const h = clamp((state.heat - 75) / 25, 0, 1);
-        state.debrisTimer = lerp(1.55, 0.7, h) + Math.random() * 0.35;
+        state.debrisTimer = lerp(2.0, 0.9, h) + Math.random() * 0.5;
       }
     }
     for (let i = state.ambientDebris.length - 1; i >= 0; i--) {
@@ -2476,31 +2792,43 @@
     const total = 30;
     for (let i = 0; i < total; i++) {
       const fromLeft = i % 2 === 0;
-      const delay = (i < 14 ? i * 0.055 : 0.55 + (i - 14) * 0.075) + rnd() * 0.08;
-      const dur = 0.58 + rnd() * 0.58;
+      const delay = (i < 14 ? i * 0.045 : 0.5 + (i - 14) * 0.06) + rnd() * 0.07;
+      const dur = 0.52 + rnd() * 0.52;
       debris.push({
-        kind: i % 3 === 1 ? 'cup' : 'bottle',
+        kind: i % 3 === 0 ? 'bottle' : i % 3 === 1 ? 'cup' : 'foam',
         nx0: fromLeft ? -0.12 - rnd() * 0.1 : 1.12 + rnd() * 0.1,
         ny0: 0.06 + rnd() * 0.5,
         nx1: 0.07 + rnd() * 0.86,
         ny1: 0.4 + rnd() * 0.44,
         delay, dur, peak: 95 + rnd() * 170,
         rot: rnd() * TAU, spin: (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 7),
-        scale: 0.95 + rnd() * 0.62, bounceH: 14 + rnd() * 18, life: dur + 4
+        scale: 0.95 + rnd() * 0.62, bounceH: 14 + rnd() * 34, life: dur + 4.5
       });
     }
     const rushers = [];
     for (let i = 0; i < 8; i++) {
-      const fromLeft = i % 2 === 0;
-      // Fans pour in from both corners and fan out toward the edges so their
-      // silhouettes stay readable around the storm headline.
-      const nx1 = clamp(fromLeft ? 0.12 + rnd() * 0.38 : 0.88 - rnd() * 0.38, 0.08, 0.92);
+      const fromBottom = i % 3 === 0;
+      let nx0, ny0, nx1, ny1, dir;
+      if (fromBottom) {
+        // Rush up from the bottom edge, then fan out on the turf.
+        nx0 = 0.16 + rnd() * 0.68;
+        ny0 = 1.14 + rnd() * 0.08;
+        nx1 = clamp(nx0 + (rnd() - 0.5) * 0.16, 0.08, 0.92);
+        ny1 = 0.58 + rnd() * 0.22;
+        dir = nx1 >= nx0 ? 1 : -1;
+      } else {
+        // Spill in from the lower left and right sideline edges.
+        const fromLeft = i % 2 === 1;
+        nx0 = fromLeft ? -0.18 - rnd() * 0.14 : 1.18 + rnd() * 0.14;
+        ny0 = 0.76 + rnd() * 0.22;
+        nx1 = clamp(fromLeft ? 0.12 + rnd() * 0.36 : 0.88 - rnd() * 0.36, 0.08, 0.92);
+        ny1 = 0.58 + rnd() * 0.22;
+        dir = fromLeft ? 1 : -1;
+      }
       rushers.push({
-        nx0: fromLeft ? -0.18 - rnd() * 0.14 : 1.18 + rnd() * 0.14,
-        ny0: 0.72 + rnd() * 0.26,
-        nx1, ny1: 0.56 + rnd() * 0.25,
-        dir: fromLeft ? 1 : -1, delay: 0.04 + rnd() * 0.5,
-        dur: 1.15 + rnd() * 0.75, scale: 0.72 + rnd() * 0.6, phase: rnd() * TAU
+        nx0, ny0, nx1, ny1, dir,
+        delay: 0.04 + rnd() * 0.46,
+        dur: 0.95 + rnd() * 0.5, scale: 0.72 + rnd() * 0.6, phase: rnd() * TAU
       });
     }
     return { t: 0, debris, rushers };
@@ -2510,9 +2838,13 @@
     state.pendingRiot = false;
     hideFeedback();
     state.ambientDebris = [];
+    state.flagToss = null;
+    state.refSignal = null;
+    state.hitShake = 0;
     state.riot = createRiotStorm();
     el.liveDeck.hidden = true;
     el.replayDeck.hidden = true;
+    el.riotFlash.textContent = 'DELAY: FANS STORMING FIELD';
     el.riotOverlay.hidden = true;
     void el.riotOverlay.offsetWidth;
     el.riotOverlay.hidden = false;
@@ -2521,6 +2853,7 @@
     setPhase('riot');
     state.shake = 0;
     Sound.riotSurge();
+    Haptics.pulse([110, 60, 90, 55, 140, 60, 220]);
   }
 
   function updateRiot(dt) {
@@ -2534,7 +2867,11 @@
       if (prev < lt && r.t >= lt) landed++;
     }
     if (landed > 0) Sound.thud(0.08);
-    if (r.t >= 4.7) {
+    const flashText = Math.floor(r.t / 0.46) % 2 === 0
+      ? 'DELAY: FANS STORMING FIELD'
+      : 'BOTTLEGATE — CREW ESCORTED OUT';
+    if (el.riotFlash.textContent !== flashText) el.riotFlash.textContent = flashText;
+    if (r.t >= 3.1) {
       el.riotOverlay.hidden = true;
       showSummary(true);
     }
@@ -2543,11 +2880,41 @@
   // ===========================================================================
   // End-of-shift summary
   // ===========================================================================
+  function pickShiftHeadline(composite, heat, isRiot) {
+    let bucket;
+    if (isRiot || heat >= 100) bucket = Math.random() < 0.5 ? 'fieldStorm' : 'bottlegate';
+    else if (composite >= 95) bucket = 'masterclass';
+    else if (composite >= 80) bucket = 'solid';
+    else bucket = 'blown';
+    const list = HEADLINE_BANK[bucket];
+    return { bucket, ...list[Math.floor(Math.random() * list.length)] };
+  }
+
+  function buildCallLog(results) {
+    el.callLogList.innerHTML = results.map(o => {
+      const def = PLAY_POOL.find(p => p.id === o.playId) || state.plays.find(p => p.id === o.playId);
+      const typeLabel = def ? def.label : String(o.type || '').toUpperCase();
+      const yours = o.choice == null ? 'NO CALL' : (def ? def.verdictOptions[o.choice] : '—');
+      const actual = def ? def.verdictOptions[o.correctVerdict] : '—';
+      const ptsCls = o.scoreDelta > 0 ? 'pos' : o.scoreDelta < 0 ? 'neg' : 'zero';
+      const trap = o.kind === 'unnecessary' ? '<span class="call-log-flag">REPLAY TRAP</span>' : '';
+      return `<div class="call-log-row" data-delta="${ptsCls}">` +
+        `<div class="call-log-top"><span class="call-log-type">${escapeHtml(typeLabel)}</span>` +
+        `<b class="call-log-pts ${ptsCls}">${formatSigned(o.scoreDelta)}</b></div>` +
+        `<div class="call-log-detail">YOU: <b>${escapeHtml(yours)}</b> · ACTUAL: <b>${escapeHtml(actual)}</b>${trap}</div>` +
+        `</div>`;
+    }).join('');
+    el.callLogCount.textContent = `${results.length} ${results.length === 1 ? 'CALL' : 'CALLS'}`;
+    el.callLog.open = false;
+  }
+
   function showSummary(isRiot) {
     hideFeedback();
     el.riotOverlay.hidden = true;
     state.ambientDebris = [];
     state.riot = null;
+    state.refSignal = null;
+    state.flagToss = null;
 
     const results = state.results;
     const n = results.length;
@@ -2557,32 +2924,20 @@
     const riotPenalty = isRiot ? 25 : 0;
     const composite = Math.round(clamp(accuracy * 0.7 + pace * 0.3 - riotPenalty, 0, 100));
     const letter = composite >= 95 ? 'A+' : composite >= 88 ? 'A' : composite >= 80 ? 'B' : composite >= 70 ? 'C' : composite >= 60 ? 'D' : 'F';
+    const playedWeek = career.week;
+    const playedTier = career.tier;
+    const weekTag = playedTier === TIERS.length - 1 ? 'CHAMPIONSHIP' : `WEEK ${playedWeek}`;
+    const heat = Math.round(clamp(state.heat, 0, 100));
+    const replayPenalties = results.filter(r => r.kind === 'unnecessary').length;
+    const selected = pickShiftHeadline(composite, heat, !!isRiot);
 
-    let kicker, headline, sub, note;
-    if (isRiot) {
-      kicker = 'BOTTLEGATE · SHIFT ENDED EARLY';
-      headline = 'CREW ESCORTED OFF TURF';
-      sub = 'Bottles rained down and the crowd stormed the field. The league ended the shift and docked the crew 25 rating points.';
-      note = 'Shift ended early · Composite = accuracy × 70% + pace × 30% − 25.';
-    } else {
-      const news = {
-        'A+': ['A PERFECT NIGHT UNDER THE LIGHTS', 'Every ruling held up when the lights were brightest.'],
-        'A': ['CREW HOLDS ITS NERVE', 'The crew kept control of a tense fourth quarter.'],
-        'B': ['CREW SURVIVES THE SHIFT', 'A few wobbles, but the final whistle brings relief.'],
-        'C': ['CREW ESCAPES WITH A SHADOW', 'The league will want a closer look at this tape.'],
-        'D': ['CREW ESCAPES THE SHIFT', 'Missed calls piled up faster than the crew could answer.'],
-        'F': ['CREW LOSES THE LOCKER ROOM', 'A rough night on the turf, and the crowd let them hear it.']
-      };
-      kicker = 'FINAL WHISTLE';
-      headline = news[letter][0];
-      sub = news[letter][1];
-      note = 'Composite = accuracy × 70% + pace × 30%.';
-    }
-
-    el.newsKicker.textContent = kicker;
-    el.summaryHeadline.textContent = headline;
-    el.summarySub.textContent = sub;
-    el.summaryNote.textContent = note;
+    el.newsCard.dataset.bucket = selected.bucket;
+    el.newsKicker.textContent = selected.kicker;
+    el.summaryHeadline.textContent = selected.headline;
+    el.summarySub.textContent = `ACC: ${Math.round(accuracy)}% | HEAT: ${heat}% | REPLAY PENALTIES: ${replayPenalties}`;
+    el.summaryNote.textContent = isRiot
+      ? 'Shift ended early · Composite = accuracy × 70% + pace × 30% − 25.'
+      : 'Composite = accuracy × 70% + pace × 30%.';
     el.newsStamp.hidden = !isRiot;
     el.summaryScore.textContent = formatScore(state.score);
     el.summaryScore.classList.toggle('neg', state.score < 0);
@@ -2591,6 +2946,30 @@
     el.summaryRating.textContent = String(composite);
     el.summaryGrade.textContent = letter;
     el.ratingRing.style.setProperty('--rating', String(composite));
+
+    buildCallLog(results);
+
+    if (!state.headlineSaved) {
+      state.headlineSaved = true;
+      addRecentHeadline(selected);
+    }
+
+    if (state.mode === 'career') {
+      if (!state.careerRecorded) {
+        state.careerUpdate = applyCareerResult({
+          composite, correctCount, calls: n, isRiot: !!isRiot,
+          weekTag, playedWeek, playedTier
+        });
+        state.careerRecorded = true;
+      }
+      renderCareerResult(state.careerUpdate);
+      el.nextShiftBtn.textContent = career.tier === TIERS.length - 1 ? 'PLAY CHAMPIONSHIP' : 'PLAY NEXT WEEK';
+    } else {
+      saveCareer();
+      updateCareerUI();
+      el.careerResult.hidden = true;
+      el.nextShiftBtn.textContent = 'PLAY NEXT SHIFT';
+    }
 
     el.liveDeck.hidden = true;
     el.replayDeck.hidden = true;
@@ -2601,8 +2980,37 @@
   // ===========================================================================
   // Frame update
   // ===========================================================================
+  function computeHitDirection(sc, play, hit) {
+    try {
+      const ks = sc.sample(hit);
+      const ball = ks.ball;
+      const players = ks.players || [];
+      let carrier = null, cd = Infinity;
+      for (const pl of players) {
+        const d = Math.hypot(pl.x - ball.x, pl.y - ball.y);
+        if (d < cd) { cd = d; carrier = pl; }
+      }
+      if (carrier) {
+        let opp = null, od = Infinity;
+        for (const pl of players) {
+          if (pl.team === carrier.team) continue;
+          const d = Math.hypot(pl.x - carrier.x, pl.y - carrier.y);
+          if (d < od) { od = d; opp = pl; }
+        }
+        if (opp && od > 0.05) {
+          const dx = carrier.x - opp.x, dy = carrier.y - opp.y;
+          const len = Math.hypot(dx, dy);
+          return { x: dx / len, y: clamp((dy / len) * 0.7, -0.85, 0.85) };
+        }
+      }
+    } catch (err) { /* fall through to a play-based direction */ }
+    const forward = play && (play.type === 'roughingPasser' || play.type === 'stripSack');
+    return { x: forward ? 1 : -1, y: 0.32 };
+  }
+
   function updateLive(dt) {
     const sc = state.scenario, dur = state.current.duration;
+    const cfg = activeTierConfig();
     state.clock -= dt;
     if (state.clock <= 0) {
       state.clock = 0;
@@ -2614,16 +3022,18 @@
     if (state.hitStop > 0) {
       state.hitStop = Math.max(0, state.hitStop - dt);
     } else {
-      const nextT = Math.min(dur, prevT + dt);
+      const nextT = Math.min(dur, prevT + dt * cfg.speed);
       const hit = sc.hitTimes.find(h => h > prevT + 1e-5 && h <= nextT + 1e-5);
       if (hit !== undefined && prevT < dur) {
         state.liveTime = hit;
-        state.hitStop = 0.085;
-        state.shake = Math.max(state.shake, 0.95);
+        state.hitStop = 0.06;
+        state.hitShake = 1;
+        state.hitShakeDir = computeHitDirection(sc, state.current, hit);
       } else {
         state.liveTime = nextT;
       }
     }
+    state.hitShake = Math.max(0, state.hitShake - dt / 0.26);
     state.shake = Math.max(0, state.shake - dt * 3.2);
     updateClockUI();
   }
@@ -2635,18 +3045,23 @@
     } else if (state.phase === 'replay') {
       updateAmbientDebris(dt, false);
       state.shake = Math.max(0, state.shake - dt * 4);
+      if (state.scrubActive > 0) {
+        state.scrubActive = Math.max(0, state.scrubActive - dt);
+        if (state.scrubActive === 0) el.frameBadge.classList.remove('is-visible');
+      }
     } else if (state.phase === 'resolved') {
       updateAmbientDebris(dt, true);
       state.shake = Math.max(0, state.shake - dt * 2.5);
       if (state.flagToss) state.flagToss.t += dt;
+      if (state.refSignal) state.refSignal.t += dt;
       state.resolvedTimer -= dt;
       if (state.resolvedTimer <= 0) {
-        if (state.pendingRiot) {
-          startRiot();
-        } else if (state.playIndex >= state.plays.length - 1) {
+        if (!state.pendingRiot && state.playIndex >= state.plays.length - 1) {
           showSummary(false);
-        } else {
+        } else if (!state.pendingRiot) {
           loadPlay(state.playIndex + 1);
+        } else {
+          startRiot();
         }
       }
     } else if (state.phase === 'riot') {
@@ -2657,8 +3072,9 @@
   // ===========================================================================
   // Input bindings
   // ===========================================================================
-  el.startBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(); });
-  el.nextShiftBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(); });
+  el.careerBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift('career'); });
+  el.startBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift('quick'); });
+  el.nextShiftBtn.addEventListener('click', () => { Sound.init(); Sound.resume(); startShift(state.mode); });
   el.replayBtn.addEventListener('click', enterReplay);
   el.camPill.addEventListener('click', toggleCamera);
 
@@ -2676,10 +3092,12 @@
     scrubDragId = e.pointerId;
     try { el.scrubber.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
     el.scrubber.classList.add('is-dragging');
+    markScrubbing();
     setReplayProgress(scrubProgressFromClientX(e.clientX));
   });
   el.scrubber.addEventListener('pointermove', (e) => {
     if (scrubDragId !== e.pointerId) return;
+    markScrubbing();
     setReplayProgress(scrubProgressFromClientX(e.clientX));
   });
   const endScrubDrag = (e) => {
@@ -2717,6 +3135,7 @@
       }
     } else if (canvasPointer.mode === 'replay' && state.phase === 'replay' && canvasPointer.moved) {
       const rect = canvas.getBoundingClientRect();
+      markScrubbing();
       setReplayProgress(canvasPointer.startProgress + dx / Math.max(1, rect.width * 0.82));
     }
   });
@@ -2760,6 +3179,7 @@
       else if (e.key === 'c' || e.key === 'C') toggleCamera();
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
+        markScrubbing();
         setReplayProgress(state.replayProgress + (e.key === 'ArrowRight' ? 0.01 : -0.01));
       }
     }
@@ -3209,7 +3629,27 @@
     }
 
     // Live shots sit a little tighter than the replay wide shot for readability.
-    if (mode === 'live') cam.zoom *= 1.12;
+    // Career tiers add live-only broadcast occlusion; Replay Assist stays clean.
+    if (mode === 'live') {
+      const occ = activeTierConfig().occlusion;
+      cam.zoom *= 1.12;
+      if (occ === 'pan') {
+        // Loose broadcast pan: the action drifts across the live frame.
+        cam.x += Math.sin(t * 1.55 + 0.45) * 0.85;
+        cam.y += Math.sin(t * 0.9 + 0.2) * 0.16;
+        cam.zoom *= 0.96;
+      } else if (occ === 'sightline') {
+        cam.zoom *= 1.04;
+      } else if (occ === 'tight-cut') {
+        cam.zoom *= 1.07;
+        if (t >= sc.keyTime - 0.5 && t <= sc.keyTime + 0.12) {
+          const closeCam = sc.cameras[1];
+          cam = { x: closeCam.x, y: closeCam.y, zoom: closeCam.zoom * 0.92 };
+        }
+      } else if (occ === 'broadcast-block') {
+        cam.zoom *= 1.06;
+      }
+    }
 
     // Frame the near-sideline action: keep a small apron strip at the bottom of the stage
     // instead of letting the camera look far out into empty space beyond the boundary.
@@ -3223,19 +3663,20 @@
     const n1 = Math.sin(time * 71.3) + Math.sin(time * 29.7) * 0.45;
     const n2 = Math.cos(time * 63.1) * 0.85 + Math.sin(time * 37.9) * 0.4;
     if (mode === 'live') {
-      let amp = state.shake * 13;
-      for (const h of sc.hitTimes) {
-        const d = t - h;
-        if (d >= 0 && d < 0.34) amp += 5.6 * Math.exp(-d * 13);
-      }
+      const amp = state.shake * 13;
       shakeX = n1 * amp; shakeY = n2 * amp;
+      if (state.hitShake > 0) {
+        const hs = Math.pow(state.hitShake, 1.35) * 5.4;
+        shakeX += (state.hitShakeDir.x || 0.8) * hs * Math.sin(time * 97);
+        shakeY += (state.hitShakeDir.y || 0.35) * hs * Math.sin(time * 88 + 0.7);
+      }
     } else if (mode === 'resolved') {
       const amp = state.shake * 9;
       shakeX = n1 * amp; shakeY = n2 * amp;
     } else if (mode === 'riot') {
       const rt = state.riot ? state.riot.t : 0;
-      let amp = 10 + 9 * Math.exp(-rt * 1.6) + 2 * Math.sin(rt * 11);
-      if (rt > 4.0) amp *= clamp((4.7 - rt) / 0.7, 0, 1);
+      let amp = 15 + 13 * Math.exp(-rt * 1.5) + 3.2 * Math.abs(Math.sin(rt * 9.5));
+      if (rt > 2.62) amp *= clamp((3.1 - rt) / 0.48, 0, 1);
       shakeX = Math.sin(time * 73.1) * amp + Math.sin(time * 31.7) * amp * 0.35;
       shakeY = Math.cos(time * 61.7) * amp * 0.85 + Math.sin(time * 41.3) * amp * 0.35;
       cam.x += Math.sin(time * 2.3) * 0.18;
@@ -3295,6 +3736,34 @@
     c.beginPath(); c.moveTo(2, -15); c.lineTo(5.6, -25); c.stroke();
   }
 
+  function drawFoamShape(c) {
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.lineWidth = 1.6; c.strokeStyle = 'rgba(6,10,12,.82)';
+    c.beginPath();
+    c.moveTo(-9, 14);
+    c.quadraticCurveTo(-12, 2, -10, -4);
+    c.lineTo(-6, -14);
+    c.quadraticCurveTo(-5, -18, -2, -16);
+    c.lineTo(-1, -8);
+    c.lineTo(1, -22);
+    c.quadraticCurveTo(2, -27, 6, -25);
+    c.quadraticCurveTo(8, -22, 7, -8);
+    c.lineTo(11, -11);
+    c.quadraticCurveTo(15, -12, 14, -7);
+    c.lineTo(12, 12);
+    c.quadraticCurveTo(2, 18, -9, 14);
+    c.closePath();
+    c.fillStyle = '#F4F0E5'; c.fill(); c.stroke();
+    rr(c, -10, 4, 22, 8, 2.5);
+    c.fillStyle = '#FF6A1A'; c.fill(); c.stroke();
+    c.save();
+    c.fillStyle = '#0A0B0D';
+    c.font = '900 6.5px Arial, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('WE', 1, -2);
+    c.restore();
+  }
+
   function drawDebris(c, kind, x, y, z, rot, scale, alpha) {
     c.save();
     c.globalAlpha = alpha * 0.3; c.fillStyle = '#000';
@@ -3302,7 +3771,7 @@
     c.restore();
     c.save();
     c.translate(x, y - z); c.rotate(rot); c.scale(scale, scale); c.globalAlpha = alpha;
-    if (kind === 'cup') drawCupShape(c); else drawBottleShape(c);
+    if (kind === 'cup') drawCupShape(c); else if (kind === 'foam') drawFoamShape(c); else drawBottleShape(c);
     c.restore();
   }
 
@@ -3368,16 +3837,26 @@
     if (heat >= 75) {
       const h = clamp((heat - 75) / 25, 0, 1);
       let alpha;
-      if (frame.mode === 'riot') alpha = Math.min(0.8, 0.42 + 0.28 * Math.abs(Math.sin(time * 7.5)));
+      if (frame.mode === 'riot') alpha = Math.min(0.82, 0.44 + 0.28 * Math.abs(Math.sin(time * 7.5)));
       else {
-        const pulse = 0.5 + 0.5 * Math.sin(time * (2.6 + 3.2 * h));
-        alpha = (0.14 + 0.2 * h) * (0.72 + 0.28 * pulse);
+        const pulseSpeed = 3.2 + 7.8 * h;
+        const pulse = 0.5 + 0.5 * Math.sin(time * pulseSpeed);
+        alpha = (0.16 + 0.23 * h) * (0.68 + 0.32 * pulse);
       }
       const g = c.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.22, W / 2, H * 0.5, Math.max(W, H) * 0.72);
       g.addColorStop(0, 'rgba(180,10,14,0)');
       g.addColorStop(0.62, `rgba(170,8,12,${alpha * 0.35})`);
       g.addColorStop(1, `rgba(170,8,12,${alpha})`);
       c.fillStyle = g; c.fillRect(0, 0, W, H);
+      // Stronger edge vignette on both sides; it pulses faster as Heat rises.
+      const edgeW = W * 0.26;
+      const edgeA = alpha * 0.74;
+      const lg = c.createLinearGradient(0, 0, edgeW, 0);
+      lg.addColorStop(0, `rgba(170,8,12,${edgeA})`); lg.addColorStop(1, 'rgba(170,8,12,0)');
+      c.fillStyle = lg; c.fillRect(0, 0, edgeW, H);
+      const rg2 = c.createLinearGradient(W, 0, W - edgeW, 0);
+      rg2.addColorStop(0, `rgba(170,8,12,${edgeA})`); rg2.addColorStop(1, 'rgba(170,8,12,0)');
+      c.fillStyle = rg2; c.fillRect(W - edgeW, 0, edgeW, H);
       if (frame.mode === 'riot') {
         const fl = clamp(0.18 + 0.14 * Math.sin(time * 13.0), 0, 0.35);
         const rg = c.createLinearGradient(0, 0, 0, H * 0.55);
@@ -3409,14 +3888,14 @@
     const f = state.flagToss;
     if (!f) return;
     const t = f.t;
-    if (t > 1.62) return;
+    if (t > 1.34) return;
     const u = clamp(W / 390, 0.82, 1.4);
     const scale = W * frame.cam.zoom / BASE_VIEW_WIDTH;
     let tx = W / 2 + (f.tx - frame.cam.x) * scale + frame.shakeX;
     let ty = H / 2 + (f.ty - frame.cam.y) * scale + frame.shakeY;
     tx = clamp(tx, 44 * u, W - 52 * u);
     ty = clamp(ty, H * 0.28, H * 0.65);
-    const fly = 0.46;
+    const fly = 0.40;
     if (t < fly) {
       const p = clamp(t / fly);
       const e = easeOutCubic(p);
@@ -3427,30 +3906,44 @@
       return;
     }
     const q = t - fly;
-    // Landing pulse.
-    const ring = clamp(q / 0.5);
+    const bounceDur = 0.16;
+    const bounceP = clamp(q / bounceDur);
+    const inBounce = q < bounceDur;
+    const bounceUp = inBounce ? Math.sin(Math.PI * bounceP) * 15 * u : 0;
+    const rollX = inBounce ? Math.sin(Math.PI * bounceP) * 5 * u : 5 * u;
+    const settledX = tx + 5 * u;
+    const fade = clamp((1.34 - t) / 0.24);
+    // Landing pulse, plus a small second pulse when the single bounce ends.
+    const ring = clamp(q / 0.44);
     c.save();
     c.globalAlpha = (1 - ring) * 0.8; c.strokeStyle = '#FFD23F'; c.lineWidth = Math.max(1, 2.2 * u * (1 - ring * 0.6));
     c.beginPath(); c.ellipse(tx, ty + 10 * u, (14 + 34 * ring) * u, (7 + 17 * ring) * u, 0, 0, TAU); c.stroke();
+    if (q >= bounceDur) {
+      const ring2 = clamp((q - bounceDur) / 0.38);
+      c.globalAlpha = (1 - ring2) * 0.55;
+      c.beginPath(); c.ellipse(settledX, ty + 10 * u, (12 + 26 * ring2) * u, (6 + 13 * ring2) * u, 0, 0, TAU); c.stroke();
+    }
     c.restore();
     // Ground shadow once the flag is down.
-    c.save(); c.globalAlpha = 0.32 * clamp((1.5 - t) / 0.25); c.fillStyle = '#000';
-    c.beginPath(); c.ellipse(tx + 12 * u, ty + 9 * u, 19 * u, 5.5 * u, 0, 0, TAU); c.fill(); c.restore();
-    // Brief pick-up lift near the end of the confirmation.
-    const lift = easeOutCubic(clamp((q - 0.44) / 0.34));
-    const fade = clamp((1.58 - t) / 0.26);
-    drawPenaltyFlag(c, tx + lift * 10 * u, ty - lift * 30 * u, 0.24 - lift * 0.26 + Math.sin(time * 4) * 0.04, u * (1 - lift * 0.12), fade, Math.sin(time * 18) * 0.6);
+    c.save(); c.globalAlpha = 0.32 * fade * (inBounce ? 0.55 : 1); c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(settledX + 12 * u, ty + 9 * u + bounceUp * 0.15, 19 * u, 5.5 * u, 0, 0, TAU); c.fill(); c.restore();
+    // The flag arcs in, bounces once, settles, then lifts briefly for pick-up.
+    const lift = easeOutCubic(clamp((q - 0.62) / 0.30));
+    const flagX = (inBounce ? tx + rollX : settledX) + lift * 10 * u;
+    const flagY = (inBounce ? ty - bounceUp : ty) - lift * 28 * u;
+    const flagRot = inBounce ? 0.24 - Math.sin(Math.PI * bounceP) * 0.75 : 0.24 - lift * 0.26 + Math.sin(time * 4) * 0.04;
+    drawPenaltyFlag(c, flagX, flagY, flagRot, u * (1 - lift * 0.12), fade, Math.sin(time * 18) * 0.6);
     // Confirmation / pick-up chip.
-    const chipA = clamp(q / 0.12) * clamp((1.46 - t) / 0.24);
+    const chipA = clamp(q / 0.12) * clamp((1.2 - t) / 0.22);
     if (chipA > 0.01) {
-      const label = q < 0.52 ? 'FLAG CONFIRMED' : 'FLAG PICKED UP';
+      const label = q < 0.62 ? 'FLAG CONFIRMED' : 'FLAG PICKED UP';
       c.save();
       c.globalAlpha = chipA;
       c.font = `900 ${Math.round(11 * u)}px "Arial Narrow", Arial, sans-serif`;
       const tw = c.measureText(label).width;
       const padL = 10 * u, dotR = 2.7 * u, gap = 6 * u, padR = 9 * u, chH = 22 * u;
       const boxW = padL + dotR * 2 + gap + tw + padR;
-      const left = clamp(tx - boxW / 2, 10 * u, W - boxW - 10 * u);
+      const left = clamp(settledX - boxW / 2, 10 * u, W - boxW - 10 * u);
       const cy = clamp(ty - 42 * u - lift * 14 * u, 22 * u, H * 0.72);
       rr(c, left, cy - chH / 2, boxW, chH, 6 * u);
       c.fillStyle = 'rgba(10,11,13,.92)'; c.fill(); c.lineWidth = 1.2 * u; c.strokeStyle = 'rgba(255,210,63,.8)'; c.stroke();
@@ -3459,6 +3952,310 @@
       c.fillText(label, left + padL + dotR * 2 + gap, cy + 0.5 * u);
       c.restore();
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Referee signal icons (resolved beat, ~0.95s screen-space pop)
+  // ---------------------------------------------------------------------------
+  function worldToStage(w, frame, W, H) {
+    const scale = W * frame.cam.zoom / BASE_VIEW_WIDTH;
+    return {
+      x: W / 2 + (w.x - frame.cam.x) * scale + (frame.shakeX || 0),
+      y: H / 2 + (w.y - frame.cam.y) * scale + (frame.shakeY || 0)
+    };
+  }
+
+  function signalEnvelope(t) {
+    if (t < 0 || t > 0.95) return null;
+    let scale = 1, alpha = 1;
+    if (t < 0.16) scale = 0.5 + 0.5 * easeOutBack(clamp(t / 0.16));
+    if (t > 0.7) {
+      const q = clamp((t - 0.7) / 0.25);
+      alpha = 1 - q;
+      scale *= 1 - q * 0.14;
+    }
+    return { scale, alpha };
+  }
+
+  function drawSigTorso(c) {
+    c.fillStyle = '#F5F2E8';
+    rr(c, -8, 3, 16, 20, 4.5); c.fill();
+    c.fillStyle = '#0A0B0D';
+    for (const sx of [-4.5, -1.5, 1.5, 4.5]) c.fillRect(sx - 1, 3, 2, 20);
+    c.beginPath(); c.arc(0, -5, 6.6, 0, TAU); c.fillStyle = '#F5F2E8'; c.fill();
+    c.fillStyle = '#0A0B0D'; c.fillRect(-0.9, -11.6, 1.8, 5.4);
+  }
+
+  function drawRefSignalIcon(c, kind, color, angle) {
+    c.save();
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    if (kind === 'touchdown') {
+      drawSigTorso(c);
+      c.strokeStyle = '#F5F2E8'; c.lineWidth = 5.4;
+      c.beginPath(); c.moveTo(-7, 8); c.lineTo(-14, -12); c.stroke();
+      c.beginPath(); c.moveTo(7, 8); c.lineTo(14, -12); c.stroke();
+      c.fillStyle = '#FFD23F';
+      c.beginPath(); c.arc(-14, -14, 3.4, 0, TAU); c.fill();
+      c.beginPath(); c.arc(14, -14, 3.4, 0, TAU); c.fill();
+    } else if (kind === 'incomplete') {
+      drawSigTorso(c);
+      c.strokeStyle = '#F5F2E8'; c.lineWidth = 5.4;
+      c.beginPath(); c.moveTo(-7, 9); c.quadraticCurveTo(-15, 7, -21, -2); c.stroke();
+      c.beginPath(); c.moveTo(7, 9); c.quadraticCurveTo(15, 7, 21, -2); c.stroke();
+      c.lineWidth = 4.2;
+      const arrow = (x, y, dir) => {
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x - dir * 5.5, y + 4); c.moveTo(x, y); c.lineTo(x - dir * 6.5, y - 4); c.stroke();
+      };
+      arrow(-21, -2, -1); arrow(21, -2, 1);
+    } else if (kind === 'turnover') {
+      c.rotate(angle || 0);
+      c.strokeStyle = color || '#FF6A1A'; c.lineWidth = 6;
+      c.beginPath(); c.moveTo(-12, 5); c.lineTo(10, -3); c.stroke();
+      c.fillStyle = '#F5F2E8'; c.beginPath(); c.arc(-14, 6, 5.4, 0, TAU); c.fill();
+      c.fillStyle = '#0A0B0D'; c.beginPath(); c.arc(-15, 6.5, 2.2, 0, TAU); c.fill();
+      c.strokeStyle = color || '#FF6A1A'; c.lineWidth = 6;
+      c.beginPath(); c.moveTo(19, -5); c.lineTo(8, -11); c.moveTo(19, -5); c.lineTo(11, 5); c.stroke();
+    } else {
+      c.fillStyle = '#FFD23F'; c.strokeStyle = '#0A0B0D'; c.lineWidth = 2;
+      c.beginPath(); c.ellipse(3, 3, 11.5, 10, 0, 0, TAU); c.fill(); c.stroke();
+      rr(c, -18, -4, 15, 8.5, 3); c.fill(); c.stroke();
+      c.strokeStyle = '#F5F2E8'; c.lineWidth = 3;
+      c.beginPath(); c.arc(12, -8, 5.5, 0, TAU); c.stroke();
+      c.fillStyle = '#0A0B0D'; c.beginPath(); c.arc(6, 3, 2.8, 0, TAU); c.fill();
+      c.strokeStyle = '#F5F2E8'; c.lineWidth = 2.4;
+      c.beginPath(); c.arc(20, -8, 5, -0.7, 0.7); c.stroke();
+      c.beginPath(); c.arc(23.5, -11, 7.5, -0.7, 0.7); c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawSignalBadge(c, cx, cy, u, t, sig, accent, angle, W, H) {
+    const env = signalEnvelope(t);
+    if (!env) return;
+    const caption = sig.caption || '';
+    const fontPx = Math.max(8, Math.round(10 * u));
+    c.save();
+    c.font = `900 ${fontPx}px "Arial Narrow", Arial, sans-serif`;
+    const pillW = c.measureText(caption).width + 18 * u;
+    c.restore();
+    const edge = Math.min(Math.max(48 * u, pillW / 2 + 8 * u), W / 2);
+    cx = clamp(cx, edge, W - edge);
+    cy = clamp(cy, 78 * u, H * 0.56);
+    c.save();
+    c.globalAlpha = env.alpha;
+    c.translate(cx, cy);
+    c.scale(env.scale, env.scale);
+    // soft shadow
+    c.save(); c.globalAlpha = env.alpha * 0.35; c.fillStyle = '#000';
+    c.beginPath(); c.ellipse(0, 37 * u, 30 * u, 9 * u, 0, 0, TAU); c.fill(); c.restore();
+    // dark plate + colored ring
+    c.beginPath(); c.arc(0, 0, 31 * u, 0, TAU);
+    c.fillStyle = 'rgba(10,11,13,.93)'; c.fill();
+    c.lineWidth = 2.6 * u; c.strokeStyle = accent; c.stroke();
+    c.beginPath(); c.arc(0, 0, 25.5 * u, 0, TAU);
+    c.lineWidth = 1 * u; c.strokeStyle = 'rgba(255,255,255,.16)'; c.stroke();
+    // icon
+    c.save(); c.scale(u, u); drawRefSignalIcon(c, sig.kind, accent, angle); c.restore();
+    // caption pill
+    c.font = `900 ${fontPx}px "Arial Narrow", Arial, sans-serif`;
+    const pillH = 20 * u;
+    const px = -pillW / 2;
+    const py = 39 * u;
+    rr(c, px, py, pillW, pillH, 6 * u);
+    c.fillStyle = 'rgba(10,11,13,.92)'; c.fill();
+    c.lineWidth = 1.2 * u; c.strokeStyle = 'rgba(255,255,255,.26)'; c.stroke();
+    c.fillStyle = '#F5F2E8'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText(caption, px + 9 * u, py + pillH / 2 + 0.5 * u);
+    c.restore();
+  }
+
+  function drawTurnoverArrow(c, W, H, u, frame, sig, t, accent) {
+    const b = worldToStage(sig.ball, frame, W, H);
+    const tg = worldToStage(sig.target, frame, W, H);
+    let dx = tg.x - b.x, dy = tg.y - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 22 * u) {
+      if (sig.team === 'away') { dx = -1; dy = -0.14; } else { dx = 1; dy = -0.14; }
+    } else { dx /= d; dy /= d; }
+    const fade = clamp((0.95 - t) / 0.22, 0, 1);
+    const grow = easeOutCubic(clamp(t / 0.2));
+    if (fade <= 0 || grow <= 0) return;
+    const startX = b.x + dx * 19 * u, startY = b.y + dy * 19 * u;
+    // Stop near the recovering player instead of overshooting past them.
+    const rawDist = Math.hypot(tg.x - b.x, tg.y - b.y);
+    const maxLen = rawDist >= 22 * u
+      ? clamp(rawDist - 10 * u, 38 * u, 96 * u)
+      : (78 + 10 * easeOutCubic(clamp(t / 0.25))) * u;
+    const len = maxLen * grow;
+    const ex = startX + dx * len, ey = startY + dy * len;
+    const ang = Math.atan2(dy, dx);
+    c.save();
+    c.globalAlpha = fade;
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = 'rgba(8,10,12,.72)'; c.lineWidth = 9 * u;
+    c.beginPath(); c.moveTo(startX, startY); c.lineTo(ex, ey); c.stroke();
+    c.strokeStyle = accent; c.lineWidth = 4.6 * u;
+    c.beginPath(); c.moveTo(startX, startY); c.lineTo(ex, ey); c.stroke();
+    const head = 17 * u;
+    c.beginPath();
+    c.moveTo(ex + Math.cos(ang) * head * 0.35, ey + Math.sin(ang) * head * 0.35);
+    c.lineTo(ex - Math.cos(ang - 0.52) * head, ey - Math.sin(ang - 0.52) * head);
+    c.moveTo(ex + Math.cos(ang) * head * 0.35, ey + Math.sin(ang) * head * 0.35);
+    c.lineTo(ex - Math.cos(ang + 0.52) * head, ey - Math.sin(ang + 0.52) * head);
+    c.stroke();
+    for (let i = 0; i < 2; i++) {
+      const cp = ((t * 1.7 + i * 0.5) % 1);
+      const px = startX + dx * len * (0.25 + cp * 0.62);
+      const py = startY + dy * len * (0.25 + cp * 0.62);
+      c.globalAlpha = fade * (1 - cp) * 0.8;
+      c.lineWidth = 2.6 * u;
+      c.beginPath();
+      c.moveTo(px - Math.cos(ang - 0.6) * 8 * u, py - Math.sin(ang - 0.6) * 8 * u);
+      c.lineTo(px, py);
+      c.lineTo(px - Math.cos(ang + 0.6) * 8 * u, py - Math.sin(ang + 0.6) * 8 * u);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawWhistleRings(c, W, H, u, frame, sig, t) {
+    const p = worldToStage(sig.carrier, frame, W, H);
+    const fade = clamp((0.95 - t) / 0.22, 0, 1);
+    c.save();
+    for (let i = 0; i < 3; i++) {
+      const ph = ((t * 1.85 + i * 0.33) % 1);
+      const rad = (24 + ph * 42) * u;
+      c.globalAlpha = (1 - ph) * 0.9 * fade;
+      c.strokeStyle = i === 1 ? '#F5F2E8' : '#FFD23F';
+      c.lineWidth = (3.4 - ph * 1.6) * u;
+      c.beginPath(); c.ellipse(p.x, p.y + 4 * u, rad, rad * 0.82, 0, 0, TAU); c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawRefSignal(c, W, H, time, frame) {
+    const sig = state.refSignal;
+    if (!sig || frame.mode !== 'resolved') return;
+    const t = sig.t;
+    if (t > 0.95) return;
+    const u = clamp(W / 390, 0.82, 1.4);
+    const accent = (sig.kind === 'turnover' || sig.kind === 'whistle') ? '#FFD23F' : '#F5F2E8';
+    const anchorWorld = sig.kind === 'whistle' ? sig.carrier : sig.ball;
+    const anchor = worldToStage(anchorWorld, frame, W, H);
+    let angle = 0;
+    if (sig.kind === 'turnover') {
+      const b = worldToStage(sig.ball, frame, W, H);
+      const tg = worldToStage(sig.target, frame, W, H);
+      let dx = tg.x - b.x, dy = tg.y - b.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 22 * u) { dx = sig.team === 'away' ? -1 : 1; dy = -0.14; }
+      angle = Math.atan2(dy, dx);
+      drawTurnoverArrow(c, W, H, u, frame, sig, t, accent);
+    } else if (sig.kind === 'whistle') {
+      drawWhistleRings(c, W, H, u, frame, sig, t);
+    }
+    drawSignalBadge(c, anchor.x, anchor.y - 94 * u, u, t, sig, accent, angle, W, H);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Career tier live-feed occlusion. Replay Assist always shows the clean feed.
+  // ---------------------------------------------------------------------------
+  function drawForegroundDefender(c, x, y, s, alpha, number, tilt = 0) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(tilt);
+    c.scale(s, s);
+    c.globalAlpha = alpha;
+    // Shoulder pads and back silhouette.
+    c.fillStyle = '#090C11';
+    c.beginPath();
+    c.moveTo(-76, 86);
+    c.bezierCurveTo(-100, 32, -98, -38, -62, -68);
+    c.quadraticCurveTo(-34, -86, 0, -86);
+    c.quadraticCurveTo(34, -86, 62, -68);
+    c.bezierCurveTo(98, -38, 100, 32, 76, 86);
+    c.closePath();
+    c.fill();
+    // Helmet.
+    c.beginPath();
+    c.ellipse(0, -132, 51, 57, 0, 0, TAU);
+    c.fill();
+    // Rim light and collar trim.
+    c.lineCap = 'round';
+    c.strokeStyle = 'rgba(255,255,255,.11)';
+    c.lineWidth = 4;
+    c.beginPath();
+    c.arc(0, -132, 45, Math.PI * 1.06, Math.PI * 1.72);
+    c.stroke();
+    c.strokeStyle = 'rgba(255,106,26,.34)';
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(-60, -65);
+    c.quadraticCurveTo(0, -91, 60, -65);
+    c.stroke();
+    // Jersey number.
+    c.fillStyle = 'rgba(255,255,255,.2)';
+    c.font = '900 66px "Arial Narrow", Arial, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(number, 0, -18);
+    c.restore();
+  }
+
+  function drawBroadcastBlock(c, W, H, u, time, alpha) {
+    const pw = Math.min(W * 0.82, 322 * u);
+    const ph = 62 * u;
+    const slide = (1 - easeOutCubic(alpha)) * 24 * u;
+    const x = (W - pw) / 2;
+    const y = H * 0.36 + slide;
+    c.save();
+    c.globalAlpha = alpha;
+    c.fillStyle = 'rgba(0,0,0,.5)';
+    rr(c, x + 3 * u, y + 5 * u, pw, ph, 9 * u); c.fill();
+    c.fillStyle = 'rgba(8,10,13,.95)';
+    rr(c, x, y, pw, ph, 9 * u); c.fill();
+    c.lineWidth = 1.4 * u; c.strokeStyle = 'rgba(255,106,26,.78)'; c.stroke();
+    c.fillStyle = '#FF6A1A';
+    rr(c, x, y, 5 * u, ph, 2.5 * u); c.fill();
+    // Moving scan stripe.
+    const scan = ((time * 0.42) % 1) * Math.max(1, pw - 30 * u);
+    c.fillStyle = 'rgba(255,255,255,.055)';
+    c.fillRect(x + 9 * u + scan, y + 9 * u, 15 * u, ph - 18 * u);
+    // Live dot and network line.
+    c.fillStyle = '#FF6A1A';
+    c.beginPath(); c.arc(x + 21 * u, y + 22 * u, 3.4 * u, 0, TAU); c.fill();
+    c.fillStyle = '#FFFFFF';
+    c.font = `900 ${Math.max(9, Math.round(10 * u))}px "Arial Narrow", Arial, sans-serif`;
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText('CHAMPIONSHIP BROADCAST', x + 31 * u, y + 22 * u);
+    c.fillStyle = 'rgba(255,255,255,.58)';
+    c.font = `700 ${Math.max(7, Math.round(8 * u))}px Arial, sans-serif`;
+    c.fillText('LIVE LOOK-IN · SIGNAL DELAY', x + 21 * u, y + 43 * u);
+    c.restore();
+  }
+
+  function drawLiveOcclusion(c, W, H, time, frame) {
+    if (!frame || frame.mode !== 'live' || !frame.sc) return;
+    const occ = activeTierConfig().occlusion;
+    if (occ !== 'sightline' && occ !== 'broadcast-block') return;
+    const u = clamp(W / 390, 0.82, 1.4);
+    if (occ === 'sightline') {
+      const sway = Math.sin(time * 1.8) * 4 * u;
+      const g = c.createLinearGradient(W * 0.56, 0, W, 0);
+      g.addColorStop(0, 'rgba(4,6,9,0)');
+      g.addColorStop(1, 'rgba(4,6,9,.36)');
+      c.fillStyle = g; c.fillRect(W * 0.56, 0, W * 0.44, H);
+      drawForegroundDefender(c, W + 22 * u + sway, H + 46 * u, 1.54 * u, 0.95, '24', -0.03);
+      return;
+    }
+    const sway = Math.sin(time * 2.1) * 3 * u;
+    drawForegroundDefender(c, -18 * u - sway, H + 52 * u, 1.6 * u, 0.96, '56', 0.035);
+    drawForegroundDefender(c, W + 18 * u + sway, H + 55 * u, 1.56 * u, 0.96, '31', -0.03);
+    const t = frame.t, keyT = frame.sc.keyTime;
+    const aIn = clamp((t - (keyT - 0.92)) / 0.18, 0, 1);
+    const aOut = clamp(((keyT + 0.2) - t) / 0.2, 0, 1);
+    const gate = easeInOut(Math.min(aIn, aOut));
+    if (gate > 0.01) drawBroadcastBlock(c, W, H, u, time, gate);
   }
 
   function render(time) {
@@ -3484,7 +4281,11 @@
     } else if (frame.mode !== 'idle' && frame.mode !== 'summary') {
       drawAmbientDebris(ctx, W, H);
     }
-    if (frame.mode === 'resolved') drawFlagToss(ctx, W, H, time, frame);
+    if (frame.mode === 'live') drawLiveOcclusion(ctx, W, H, time, frame);
+    if (frame.mode === 'resolved') {
+      drawFlagToss(ctx, W, H, time, frame);
+      drawRefSignal(ctx, W, H, time, frame);
+    }
   }
 
   // ===========================================================================
@@ -3506,13 +4307,6 @@
   }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('pointerdown', () => Sound.resume(), { passive: true });
-
-  // Temporary test hook (removed before delivery).
-  window.__urTest = {
-    state, loadPlay, resolveCall, enterReplay, startShift, showSummary, startRiot,
-    setReplayProgress, toggleZoomAt, toggleCamera, setHeat, updateScoreUI, setDeck,
-    setPhase, update, PLAY_POOL, PLAY_TYPES, SCENARIOS, buildShift
-  };
 
   resizeCanvas();
   updateScoreUI();

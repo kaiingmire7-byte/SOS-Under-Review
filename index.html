@@ -40,10 +40,13 @@
 
       <div id="playLabel" class="play-label" aria-live="polite"></div>
 
-      <button id="camPill" class="cam-pill" type="button" aria-label="Switch replay camera">
-        <span class="cam-dot" aria-hidden="true"></span>
-        <span id="camLabel">CAM 1 · WIDE</span>
-      </button>
+      <div class="stage-top-pills">
+        <div id="frameBadge" class="frame-badge" aria-hidden="true"><b>0.25×</b><span>FRAME</span></div>
+        <button id="camPill" class="cam-pill" type="button" aria-label="Switch replay camera">
+          <span class="cam-dot" aria-hidden="true"></span>
+          <span id="camLabel">CAM 1 · WIDE</span>
+        </button>
+      </div>
 
       <div id="zoomChip" class="zoom-chip" aria-hidden="true">2.0× ZOOM</div>
 
@@ -94,6 +97,7 @@
             <div id="scrubFill" class="scrub-fill"></div>
             <div class="scrub-ticks" aria-hidden="true"></div>
             <div id="scrubKey" class="scrub-key" aria-hidden="true"></div>
+            <div id="scrubPlayhead" class="scrub-playhead" aria-hidden="true"></div>
           </div>
           <div id="scrubThumb" class="scrub-thumb" aria-hidden="true"></div>
         </div>
@@ -114,14 +118,53 @@
     <section id="introOverlay" class="intro-overlay" aria-label="Start screen">
       <div class="intro-inner">
         <div class="intro-kicker"><span class="kicker-line"></span>OFFICIATING CREW · Q4</div>
-        <h1 class="intro-title"><span>UNDER</span><span class="accent">REVIEW</span></h1>
+        <h1 class="intro-title"><span>UNDER</span> <span class="accent">REVIEW</span></h1>
         <p class="intro-tag">Ten high-stakes calls. Trust your eyes.</p>
         <div class="intro-rules" aria-label="Scoring basics">
           <div class="rule-chip"><b>+300</b><span>INSTANT CALL</span></div>
           <div class="rule-chip"><b>+150</b><span>REPLAY CALL</span></div>
           <div class="rule-chip trap"><b>−100</b><span>OBVIOUS REPLAY</span></div>
         </div>
-        <button id="startBtn" class="primary-btn" type="button">START SHIFT</button>
+        <div class="career-card" aria-label="Career progress">
+          <div class="career-head">
+            <div>
+              <span class="mini-label">Current Week</span>
+              <div id="careerWeek" class="career-week">WEEK 1</div>
+            </div>
+            <div class="career-tier-badge">
+              <span class="mini-label">Tier</span>
+              <b id="careerTier">PRESEASON</b>
+              <span id="careerPromoTarget" class="career-promo-target">NEXT PROMO TARGET 75</span>
+            </div>
+          </div>
+          <div id="careerLadder" class="career-ladder" aria-label="Tier ladder">
+            <div class="career-step" data-tier="0"><i></i><span>Preseason</span></div>
+            <div class="career-step" data-tier="1"><i></i><span>Regional</span></div>
+            <div class="career-step" data-tier="2"><i></i><span>Primetime</span></div>
+            <div class="career-step" data-tier="3"><i></i><span>Playoffs</span></div>
+            <div class="career-step" data-tier="4"><i></i><span>Championship</span></div>
+          </div>
+          <div class="career-stats">
+            <div>
+              <span class="mini-label">Cumulative Rating</span>
+              <b id="careerRating">0<span>/100</span></b>
+            </div>
+            <div>
+              <span class="mini-label">Accuracy</span>
+              <b id="careerAccuracy">0<span>%</span></b>
+            </div>
+          </div>
+          <div class="career-news">
+            <span class="mini-label">Recent Headlines</span>
+            <div id="careerHeadlines" class="career-headlines">
+              <span class="career-empty">No games yet. Start your first week.</span>
+            </div>
+          </div>
+        </div>
+        <div class="intro-actions">
+          <button id="careerBtn" class="primary-btn career-btn" type="button">CAREER MODE</button>
+          <button id="startBtn" class="primary-btn quick-btn" type="button">QUICK SHIFT (10 PLAYS)</button>
+        </div>
         <div class="intro-hint">
           <span class="hint-swipe" aria-hidden="true">↑</span>
           Swipe up on the field for Replay Assist
@@ -133,13 +176,14 @@
     <section id="riotOverlay" class="riot-overlay" aria-live="assertive" hidden>
       <div class="riot-top">FIELD STORM</div>
       <div class="riot-title">BOTTLE<span>GATE</span></div>
+      <div id="riotFlash" class="riot-flash">DELAY: FANS STORMING FIELD</div>
       <div class="riot-bottom">CROWD ON THE TURF · SHIFT SUSPENDED</div>
     </section>
 
     <!-- END-OF-SHIFT SUMMARY -->
     <section id="summaryOverlay" class="summary-overlay" aria-label="Shift summary" hidden>
       <div class="summary-inner">
-        <article id="newsCard" class="news-card">
+        <article id="newsCard" class="news-card" data-bucket="solid">
           <div class="news-masthead">
             <span>THE DAILY SNAP</span>
             <span>LATE EDITION · SPORTS</span>
@@ -147,13 +191,20 @@
           <div class="news-rules" aria-hidden="true"></div>
           <div class="news-body">
             <div class="news-copy">
-              <span id="newsKicker" class="news-kicker">FINAL WHISTLE</span>
-              <h2 id="summaryHeadline" class="news-headline">CREW HOLDS ITS NERVE</h2>
-              <p id="summarySub" class="news-sub">A tense night under the lights.</p>
+              <span id="newsKicker" class="news-kicker">CLEAN &amp; QUICK</span>
+              <h2 id="summaryHeadline" class="news-headline">Crew Keeps Game Moving, Survives Late Scare</h2>
+              <p id="summarySub" class="news-sub">ACC: 0% | HEAT: 0% | REPLAY PENALTIES: 0</p>
             </div>
             <div id="newsStamp" class="news-stamp" hidden>−25<br><small>RATING</small></div>
           </div>
         </article>
+
+        <div id="careerResult" class="career-result" hidden>
+          <span id="careerResultKicker" class="cr-kicker">CAREER UPDATE</span>
+          <strong id="careerResultTitle">SPOT HELD</strong>
+          <span id="careerResultTarget" class="cr-target">NEXT PROMO TARGET: 75</span>
+          <span id="careerResultSub" class="cr-sub"></span>
+        </div>
 
         <div class="rating-card">
           <div class="rating-left">
@@ -181,6 +232,15 @@
             <span class="mini-label">COMPOSITE RATING</span>
           </div>
         </div>
+
+        <details id="callLog" class="call-log">
+          <summary>
+            <span class="mini-label">CALL LOG</span>
+            <span id="callLogCount" class="call-log-count">0 CALLS</span>
+            <span class="call-log-caret" aria-hidden="true">+</span>
+          </summary>
+          <div id="callLogList" class="call-log-list"></div>
+        </details>
 
         <button id="nextShiftBtn" class="primary-btn next-btn" type="button">PLAY NEXT SHIFT</button>
       </div>

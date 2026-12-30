@@ -451,6 +451,19 @@ button:focus-visible, .scrubber:focus-visible { outline: 2px solid var(--orange)
 }
 .feedback-pts.pos { color: #79EFA4; }
 .feedback-pts.neg { color: #FF7A70; }
+.feedback-source {
+  align-self: flex-start;
+  margin-top: 3px;
+  font-size: clamp(7px, 1.05vh, 8.5px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: #FFC55A;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  pointer-events: auto;
+}
 
 /* ---------- Bottom thumb zone ---------- */
 
@@ -1617,6 +1630,21 @@ button:focus-visible, .scrubber:focus-visible { outline: 2px solid var(--orange)
   font-weight: 600;
   line-height: 1.38;
   color: rgba(255, 255, 255, 0.48);
+}
+.call-log-source {
+  margin-top: 4px;
+  font-size: clamp(7px, 1.05vh, 8.5px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.42);
+}
+.call-log-source a {
+  color: #FFC55A;
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .next-btn {

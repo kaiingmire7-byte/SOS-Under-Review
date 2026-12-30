@@ -2031,7 +2031,7 @@
       matchup: 'Dallas Cowboys at Minnesota Vikings', nickname: 'The Hail Mary Game',
       calls: [
         { id: 'sideline', variant: 'catch-tight-catch', title: '4TH-AND-16 SIDELINE CATCH', options: ['CATCH', 'INCOMPLETE'], irl: 0,
-          why: 'Officials ruled Pearson was forced out by Nate Wright; the catch stood.' },
+          why: 'Head linesman Jerry Bergman ruled Pearson would have landed in bounds if Nate Wright had not pushed him out; the catch stood.' },
         { id: 'hail-mary', variant: 'catch-obvious-catch', title: 'HAIL MARY TOUCHDOWN', options: ['TOUCHDOWN', 'NO TOUCHDOWN'], irl: 0,
           why: 'No offensive pass interference was called; the 50-yard touchdown stood.' }
       ]
@@ -2083,7 +2083,7 @@
         { id: 'cutler-fumble', variant: 'strip-tight-incomplete', title: 'CUTLER FUMBLE / INCOMPLETE', options: ['FUMBLE', 'INCOMPLETE PASS'], irl: 1,
           why: 'The play was ruled an incomplete pass and blown dead; Denver kept the ball, though the league admitted the call was wrong.' },
         { id: 'bailey-pick', variant: 'int-tight-pick', title: 'BAILEY INTERCEPTION', options: ['INTERCEPTION', 'CATCH AND DOWN'], irl: 0,
-          why: 'Champ Bailey was ruled to have intercepted the pass before the play was blown dead.' }
+          why: 'Officials ruled Champ Bailey intercepted the pass and was down at the 29; replay review upheld the call.' }
       ]
     },
     {
@@ -2093,7 +2093,7 @@
         { id: 'favre-hit', variant: 'rough-standard-flag', title: 'LOW HIT ON FAVRE', options: ['FLAG: ROUGHING', 'NO FLAG'], irl: 1,
           why: 'No penalty was called on the low hit; the interception stood, though the NFL later said a flag was warranted.' },
         { id: 'meachem-catch', variant: 'catch-tight-catch', title: 'MEACHEM OVERTIME CATCH', options: ['CATCH', 'INCOMPLETE'], irl: 0,
-          why: 'The overtime catch was upheld on replay; there was not enough evidence to overturn it.' }
+          why: 'The replay assistant challenged the overtime catch, and the play was upheld; New Orleans kicked the winning field goal.' }
       ]
     },
     {
@@ -2113,7 +2113,7 @@
         { id: 'bowman-recovery', variant: 'strip-standard-fumble', title: 'BOWMAN FUMBLE RECOVERY', options: ['SEAHAWKS BALL', '49ERS BALL'], irl: 0,
           why: 'Seattle was awarded the ball on the fumble recovery; the NFL later said the call was wrong.' },
         { id: 'whitner-hit', variant: 'rough-obvious-flag', title: 'WHITNER HIT TO HEAD', options: ['FLAG: PERSONAL FOUL', 'NO FLAG'], irl: 0,
-          why: 'Donte Whitner was flagged for a hit to the head and neck area; the 15-yard penalty stood.' }
+          why: 'Donte Whitner was flagged for a personal foul for a hit to the head and neck area.' }
       ]
     },
     {
@@ -2141,12 +2141,254 @@
       matchup: 'Detroit Lions at Dallas Cowboys', nickname: 'The Decker Report Game',
       calls: [
         { id: 'tripping', variant: 'hold-standard-flag', title: 'TRIPPING CALL', options: ['FLAG: TRIPPING', 'NO FLAG'], irl: 0,
-          why: 'Peyton Hendershot was flagged for tripping Aidan Hutchinson, though replays suggested the opposite.' },
+          why: 'Peyton Hendershot was flagged for tripping Aidan Hutchinson, though video review showed Hutchinson should have been flagged instead.' },
         { id: 'decker-catch', variant: 'catch-tight-catch', title: 'DECKER TWO-POINT CATCH', options: ['CATCH / GOOD', 'ILLEGAL TOUCHING'], irl: 1,
-          why: 'Officials ruled Taylor Decker did not report as eligible; the catch was illegal touching, and the retry failed.' }
+          why: 'Officials ruled Taylor Decker did not report as eligible; the catch was illegal touching, and the later attempts failed.' }
+      ]
+    },
+    {
+      id: 'patriots-broncos-2006', date: '2006-01-14', short: '2005 AFC Divisional',
+      matchup: 'New England Patriots at Denver Broncos', nickname: '',
+      calls: [
+        { id: 'samuel-dpi', variant: 'dpi-standard-flag', title: 'SAMUEL PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Asante Samuel was flagged for pass interference, giving Denver first-and-goal at the 1.' },
+        { id: 'bailey-spot', variant: 'fumble-tight-fumble', title: 'BAILEY FUMBLE SPOT', options: ['DOWN AT THE 1', 'TOUCHBACK'], irl: 0,
+          why: 'The replay challenge did not overturn the spot; Denver kept the ball at the 1.' }
+      ]
+    },
+    {
+      id: 'panthers-bears-2006', date: '2006-01-15', short: '2005 NFC Divisional',
+      matchup: 'Carolina Panthers at Chicago Bears', nickname: '',
+      calls: [
+        { id: 'peppers-td', variant: 'strip-standard-fumble', title: 'PEPPERS RETURN TD REVERSED', options: ['FUMBLE RETURN TD', 'COMPLETION · NO FUMBLE'], irl: 1,
+          why: 'Replay reversed the fumble and 37-yard return touchdown, ruling the play a 1-yard completion and leaving Chicago 3rd-and-11.' },
+        { id: 'jones-td', variant: 'goal-tight-td', title: 'JONES TOUCHDOWN REVERSED', options: ['TOUCHDOWN', 'FUMBLE · TOUCHBACK'], irl: 1,
+          why: 'Replay reversed the Thomas Jones touchdown to a fumble through the end zone for a touchback; Chicago then accepted a face-mask penalty and scored from the 3.' }
+      ]
+    },
+    {
+      id: 'patriots-jets-2013', date: '2013-10-20', short: '2013 Week 7',
+      matchup: 'New England Patriots at New York Jets', nickname: '',
+      calls: [
+        { id: 'jones-push', variant: 'hold-standard-flag', title: 'JONES PUSH PENALTY', options: ['FLAG: PUSH PENALTY', 'NO PENALTY'], irl: 0,
+          why: 'Chris Jones was flagged for pushing a teammate on the field goal, giving the Jets a second chance.' },
+        { id: 'coples-no-call', variant: 'hold-tight-noflag', title: 'NO CALL ON JETS PUSH', options: ['FLAG: PUSH PENALTY', 'NO FLAG'], irl: 1,
+          why: 'No flag was thrown when the Jets used the same push on the late New England field goal.' }
+      ]
+    },
+    {
+      id: 'steelers-bengals-2016', date: '2016-01-09', short: '2015 AFC Wild Card',
+      matchup: 'Pittsburgh Steelers at Cincinnati Bengals', nickname: 'The Burfict Meltdown',
+      calls: [
+        { id: 'shazier-hit', variant: 'fumble-tight-fumble', title: 'SHAZIER HIT ON BERNARD', options: ['FLAG: HEAD HIT', 'NO FLAG · FUMBLE'], irl: 1,
+          why: 'No flag was thrown for the helmet hit; replay then reversed the down-by-contact call to a Steelers fumble recovery.' },
+        { id: 'burfict-hit', variant: 'rough-obvious-flag', title: 'BURFICT HIT ON BROWN', options: ['FLAG: UNNECESSARY ROUGHNESS', 'NO FLAG'], irl: 0,
+          why: 'Vontaze Burfict was flagged 15 yards for the high hit on Antonio Brown, setting up the winning field goal.' }
+      ]
+    },
+    {
+      id: 'super-bowl-lii', date: '2018-02-04', short: 'Super Bowl LII',
+      matchup: 'Philadelphia Eagles vs New England Patriots', nickname: 'Super Bowl LII',
+      calls: [
+        { id: 'clement-td', variant: 'catch-tight-catch', title: 'CLEMENT 22-YARD TOUCHDOWN', options: ['TOUCHDOWN', 'INCOMPLETE'], irl: 0,
+          why: 'The replay official reviewed the 22-yard score and upheld the catch; the ruling on the field stood.' },
+        { id: 'ertz-td', variant: 'catch-obvious-catch', title: 'ERTZ GO-AHEAD TOUCHDOWN', options: ['TOUCHDOWN', 'INCOMPLETE'], irl: 0,
+          why: 'Replay upheld the touchdown because Zach Ertz had taken two steps and became a runner before going to the ground.' }
+      ]
+    },
+    {
+      id: 'lions-packers-2019', date: '2019-10-14', short: '2019 Week 6',
+      matchup: 'Detroit Lions at Green Bay Packers', nickname: '',
+      calls: [
+        { id: 'flowers-flag-1', variant: 'hold-standard-flag', title: 'FLOWERS HANDS TO THE FACE', options: ['FLAG: HANDS TO THE FACE', 'NO FLAG'], irl: 0,
+          why: 'Trey Flowers was flagged for hands to the face on third down, giving Green Bay a first down instead of ending the drive.' },
+        { id: 'flowers-flag-2', variant: 'hold-obvious-flag', title: 'SECOND FLOWERS FLAG', options: ['FLAG: HANDS TO THE FACE', 'NO FLAG'], irl: 0,
+          why: 'Flowers was flagged again to give Green Bay a first down; the NFL later admitted the call was wrong.' }
+      ]
+    },
+    {
+      id: 'bucs-packers-2021', date: '2021-01-24', short: '2020 NFC Championship',
+      matchup: 'Tampa Bay Buccaneers at Green Bay Packers', nickname: '',
+      calls: [
+        { id: 'king-dpi', variant: 'dpi-standard-flag', title: 'KING PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Kevin King was flagged for pass interference on third down, letting Tampa Bay run out the clock.' },
+        { id: 'lazard-no-hold', variant: 'dpi-tight-noflag', title: 'NO HOLDING ON MURPHY-BUNTING', options: ['FLAG: DEFENSIVE HOLDING', 'NO FLAG'], irl: 1,
+          why: 'No flag was thrown when Sean Murphy-Bunting grabbed Allen Lazard on third down.' }
+      ]
+    },
+    {
+      id: 'falcons-bucs-2022', date: '2022-10-09', short: '2022 Week 5',
+      matchup: 'Atlanta Falcons at Tampa Bay Buccaneers', nickname: '',
+      calls: [
+        { id: 'jarrett-rtp', variant: 'rough-obvious-flag', title: 'ROUGHING GRADY JARRETT', options: ['FLAG: ROUGHING', 'NO FLAG'], irl: 0,
+          why: 'Grady Jarrett was flagged for unnecessarily throwing Tom Brady to the ground, wiping out a third-down sack that would have forced a punt.' },
+        { id: 'alford-no-dpi', variant: 'dpi-tight-noflag', title: 'NO DPI ON ALFORD', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'No flag was thrown when Dee Alford interfered with Scotty Miller on a fade one play before the roughing call.' }
+      ]
+    },
+    {
+      id: 'bills-chiefs-2023', date: '2023-12-10', short: '2023 Week 14',
+      matchup: 'Buffalo Bills at Kansas City Chiefs', nickname: '',
+      calls: [
+        { id: 'toney-offside', variant: 'hold-standard-flag', title: 'TONEY OFFENSIVE OFFSIDE', options: ['FLAG: OFFENSIVE OFFSIDE', 'TOUCHDOWN STANDS'], irl: 0,
+          why: 'Kadarius Toney was ruled offside, wiping out the go-ahead touchdown on the lateral play.' },
+        { id: 'miller-no-offside', variant: 'hold-tight-noflag', title: 'NO OFFSIDE ON VON MILLER', options: ['FLAG: DEFENSIVE OFFSIDE', 'NO CALL'], irl: 1,
+          why: 'No flag was thrown when Von Miller appeared to jump into the neutral zone before the snap.' }
+      ]
+    },
+    {
+      id: 'immaculate-reception-1972', date: '1972-12-23', short: '1972 AFC Divisional',
+      matchup: 'Oakland Raiders at Pittsburgh Steelers', nickname: 'The Immaculate Reception',
+      calls: [
+        { id: 'tatum-touch', variant: 'catch-tight-catch', title: 'TATUM TOUCHED THE PASS?', options: ['TATUM TOUCHED IT', 'ONLY FUQUA TOUCHED IT'], irl: 0,
+          why: 'Referee Fred Swearingen ruled the ricochet touched Jack Tatum, making Franco Harris eligible to catch it.' },
+        { id: 'harris-catch', variant: 'catch-obvious-catch', title: 'IMMACULATE RECEPTION CATCH', options: ['TOUCHDOWN', 'INCOMPLETE'], irl: 0,
+          why: 'After a long crew huddle, officials ruled Franco Harris made the catch for a touchdown.' }
+      ]
+    },
+    {
+      id: 'broncos-raiders-1978', date: '1978-01-01', short: '1977 AFC Championship',
+      matchup: 'Oakland Raiders at Denver Broncos', nickname: '',
+      calls: [
+        { id: 'lytle-progress', variant: 'fumble-standard-down', title: 'LYTLE FUMBLE OR PROGRESS?', options: ['FUMBLE · RAIDERS BALL', 'NO FUMBLE · BRONCOS BALL'], irl: 1,
+          why: 'Officials ruled Rob Lytle had his forward progress stopped; the loose ball was not a fumble.' },
+        { id: 'moses-catch', variant: 'catch-tight-catch', title: 'MOSES 25-YARD CATCH', options: ['CATCH IN BOUNDS', 'INCOMPLETE'], irl: 0,
+          why: 'The 25-yard catch by Haven Moses on third-and-22 was ruled in bounds.' }
+      ]
+    },
+    {
+      id: 'steelers-oilers-1980', date: '1980-01-06', short: '1979 AFC Championship',
+      matchup: 'Houston Oilers at Pittsburgh Steelers', nickname: 'The Mike Renfro Game',
+      calls: [
+        { id: 'renfro-td', variant: 'catch-tight-catch', title: 'RENFRO END-ZONE CATCH', options: ['TOUCHDOWN', 'INCOMPLETE'], irl: 1,
+          why: 'Side judge Donald Orr ruled Mike Renfro never had possession of the ball; the play was ruled incomplete.' },
+        { id: 'blount-pi', variant: 'dpi-standard-flag', title: 'BLOUNT PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Mel Blount was flagged for pass interference, giving Houston first-and-goal at the 4.' }
+      ]
+    },
+    {
+      id: 'redskins-49ers-1984', date: '1984-01-08', short: '1983 NFC Championship',
+      matchup: 'San Francisco 49ers at Washington Redskins', nickname: '',
+      calls: [
+        { id: 'wright-pi', variant: 'dpi-standard-flag', title: 'ERIC WRIGHT PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Eric Wright was flagged for interference at the 18; the 49ers argued the pass was uncatchable.' },
+        { id: 'lott-hold', variant: 'hold-standard-flag', title: 'LOTT HOLDING CALL', options: ['FLAG: HOLDING', 'NO FLAG'], irl: 0,
+          why: 'Ronnie Lott was flagged for holding on third down during the Washington game-winning drive.' }
+      ]
+    },
+    {
+      id: '49ers-redskins-1991', date: '1991-01-12', short: '1990 NFC Divisional',
+      matchup: 'Washington Redskins at San Francisco 49ers', nickname: '',
+      calls: [
+        { id: 'davis-no-pi', variant: 'dpi-tight-noflag', title: 'NO DPI ON ERIC DAVIS', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'No flag was thrown when Eric Davis hit Gary Clark in the back of the end zone on fourth down.' },
+        { id: 'green-penalty', variant: 'rough-standard-flag', title: 'GREEN SLAM ON RICE', options: ['FLAG: UNNECESSARY ROUGHNESS', 'NO FLAG'], irl: 0,
+          why: 'Darrell Green was called for roughing Jerry Rice when he slammed him to the ground while tackling him in the first quarter.' }
+      ]
+    },
+    {
+      id: 'giants-bengals-1994', date: '1994-12-11', short: '1994 Week 14',
+      matchup: 'Cincinnati Bengals at New York Giants', nickname: '',
+      calls: [
+        { id: 'sparks-pickup', variant: 'dpi-standard-flag', title: 'SPARKS FLAG PICKED UP', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'Officials picked up the pass-interference flag on Phillippi Sparks, and referee Dale Hamer announced there was no flag on the play.' },
+        { id: 'sawyer-dpi', variant: 'dpi-standard-flag', title: 'SAWYER PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Corey Sawyer was flagged for interference at the 3, setting up the game-winning touchdown.' }
+      ]
+    },
+    {
+      id: 'steelers-colts-1996', date: '1996-01-14', short: '1995 AFC Championship',
+      matchup: 'Indianapolis Colts at Pittsburgh Steelers', nickname: '',
+      calls: [
+        { id: 'belser-no-pi', variant: 'dpi-tight-noflag', title: 'NO DPI ON BELSER', options: ['FLAG: DPI', 'NO FLAG'], irl: 1,
+          why: 'No flag was thrown when Jason Belser hit Kordell Stewart too early at the front of the end zone.' },
+        { id: 'stewart-td', variant: 'catch-tight-catch', title: 'STEWART END-ZONE CATCH', options: ['TOUCHDOWN', 'ILLEGAL TOUCHING'], irl: 0,
+          why: 'No illegal-touching flag was thrown; the Kordell Stewart touchdown stood despite him stepping out of the back of the end zone.' }
+      ]
+    },
+    {
+      id: 'broncos-steelers-1998', date: '1998-01-11', short: '1997 AFC Championship',
+      matchup: 'Denver Broncos at Pittsburgh Steelers', nickname: '',
+      calls: [
+        { id: 'scott-dpi', variant: 'dpi-standard-flag', title: 'CHAD SCOTT PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Chad Scott was flagged for 22-yard pass interference, putting Denver at the Steelers 15.' },
+        { id: 'lake-dpi', variant: 'dpi-standard-flag', title: 'CARNELL LAKE PASS INTERFERENCE', options: ['FLAG: DPI', 'NO FLAG'], irl: 0,
+          why: 'Carnell Lake was flagged for 34-yard interference on Rod Smith before halftime.' }
+      ]
+    },
+    {
+      id: '49ers-colts-1998', date: '1998-10-18', short: '1998 Week 7',
+      matchup: 'Indianapolis Colts at San Francisco 49ers', nickname: '',
+      calls: [
+        { id: 'burris-hold', variant: 'hold-standard-flag', title: 'BURRIS HOLDING CALL', options: ['FLAG: HOLDING', 'NO PENALTY · INTERCEPTION'], irl: 0,
+          why: 'Defensive holding on Jeff Burris erased his goal-line interception and long return.' },
+        { id: 'stokes-td', variant: 'catch-tight-catch', title: 'STOKES END-ZONE CATCH', options: ['TOUCHDOWN', 'INCOMPLETE'], irl: 0,
+          why: 'After conferring, officials ruled J.J. Stokes had possession before being pushed out for a touchdown.' }
       ]
     }
   ];
+  const DAILY_SOURCES = {
+    'hail-mary-1975::sideline': { label: 'Football Zebras', url: 'https://www.footballzebras.com/2010/12/35-years-ago-no-opi-on-hail-mary-pass-official-knocked-out-cold-by-flying-bottle' },
+    'hail-mary-1975::hail-mary': { label: 'Football Zebras', url: 'https://www.footballzebras.com/2010/12/35-years-ago-no-opi-on-hail-mary-pass-official-knocked-out-cold-by-flying-bottle' },
+    'the-catch-1982::lott-dpi': { label: 'Sporting News', url: 'https://www.sportingnews.com/us/nfl/news/1981-nfc-championship-swing-right-option-dooms-dallas-tsn-archives/jowe3oh7koe91njko447b0l2g' },
+    'the-catch-1982::clark-td': { label: '49ers.com', url: 'https://www.49ers.com/news/faithful-time-machine-relieving-the-1981-nfc-championship-game' },
+    'emanuel-2000::emanuel-catch': { label: 'Buccaneers.com', url: 'https://www.buccaneers.com/news/8-controversial-buccaneers-game-moments-14835339' },
+    'giants-49ers-2003::final-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html' },
+    'giants-49ers-2003::ineligible': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html' },
+    'super-bowl-xl::jackson-opi': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
+    'super-bowl-xl::ben-td': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
+    'super-bowl-xl::locklear-hold': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
+    'hochuli-2008::cutler-fumble': { label: 'NFL.com', url: 'https://www.nfl.com/news/turner-that-game-is-going-to-be-39-38-forever-09000d5d80ad89be' },
+    'hochuli-2008::bailey-pick': { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-2008-sep-16-sp-farmer16-story.html' },
+    'saints-vikings-2010::favre-hit': { label: 'NBC Sports', url: 'https://www.nbcsports.com/nfl/profootballtalk/rumor-mill/news/pereira-talks-about-controversial-calls-in-saints-vikings-overtime' },
+    'saints-vikings-2010::meachem-catch': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/image/upload/v1677631451/gamecenter/10012010-0124-01e0-9d1d-515dcb90f8ac.pdf' },
+    'fail-mary-2012::tate-shove': { label: 'NFL.com', url: 'https://www.nfl.com/news/nfl-game-should-have-ended-on-golden-tate-penalty-0ap1000000066172' },
+    'fail-mary-2012::simultaneous': { label: 'NFL.com', url: 'https://www.nfl.com/news/nfl-supports-decision-to-not-overturn-seahawks-touchdown-0ap1000000066164' },
+    'bowman-2014::bowman-recovery': { label: 'NFL.com', url: 'https://www.nfl.com/news/nfl-wrong-call-on-navorro-bowman-s-fumble-recovery-0ap2000000316738' },
+    'bowman-2014::whitner-hit': { label: 'NBC Sports Bay Area', url: 'https://www.nbcsportsbayarea.com/nfl/a-detailed-look-at-49ers-seahawks-conspiracy-video/1258704' },
+    'nola-no-call-2019::robey-coleman': { label: 'NFL.com', url: 'https://www.nfl.com/news/saints-crushed-after-controversial-no-call-helps-end-playoff-ru-0ap3000001012303' },
+    'nola-no-call-2019::klein-facemask': { label: 'Sports Illustrated', url: 'https://www.si.com/nfl/2019/01/21/officiating-conference-championship-controversial-calls-referees-nfc-afc' },
+    'bengals-chiefs-2023::moore-return': { label: 'Sporting News', url: 'https://www.sportingnews.com/us/nfl/news/controversial-calls-ending-bengals-chiefs/brdnl2nkju2jj4qg2uv6gen8' },
+    'bengals-chiefs-2023::hendrickson-hold': { label: 'TribLive', url: 'https://naviga.triblive.com/sports/nfl-rules-analyst-gene-steratore-breaks-down-officiating-issues-from-afc-nfc-title-games' },
+    'lions-cowboys-2023::tripping': { label: 'CBS Sports', url: 'https://www.cbssports.com/nfl/news/nfl-expected-to-downgrade-brad-allen-ref-crew-for-playoffs-after-lions-cowboys-questionable-calls-per-report/' },
+    'lions-cowboys-2023::decker-catch': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/39213838/cowboys-hang-penalty-nixes-lions-2-point-conversion' },
+    'patriots-broncos-2006::samuel-dpi': { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-2006-jan-17-sp-nfl17-story.html' },
+    'patriots-broncos-2006::bailey-spot': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/image/upload/v1677632162/gamecenter/10012006-0114-01bc-ed07-5d8c2395f7a3.pdf' },
+    'panthers-bears-2006::peppers-td': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/image/upload/v1677632182/gamecenter/10012006-0115-0173-4d91-18d529f3395e.pdf' },
+    'panthers-bears-2006::jones-td': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/image/upload/v1677632182/gamecenter/10012006-0115-0173-4d91-18d529f3395e.pdf' },
+    'patriots-jets-2013::jones-push': { label: 'Football Zebras', url: 'https://www.footballzebras.com/2013/10/patriots-draw-unusual-flag-for-fg-line-push-giving-jets-2nd-shot-in-ot' },
+    'patriots-jets-2013::coples-no-call': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/9888642/nfl-warns-all-32-head-coaches-continue-enforce-push-rule' },
+    'steelers-bengals-2016::shazier-hit': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/image/upload/v1677630332/gamecenter/10012016-0109-011b-b01b-f0cc372d3e51.pdf' },
+    'steelers-bengals-2016::burfict-hit': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/14540553/physicality-crucial-penalties-mark-pittsburgh-steelers-afc-wild-card-win-rival-cincinnati-bengals' },
+    'super-bowl-lii::clement-td': { label: 'NFL Gamebook', url: 'https://static.www.nfl.com/gamecenter/10012018-0204-00f8-9eca-052dd7e9e25e.pdf' },
+    'super-bowl-lii::ertz-td': { label: 'ESPN', url: 'https://www.espn.com/blog/nflnation/post/_/id/268616/did-officials-get-all-the-calls-right-in-super-bowl-lii' },
+    'lions-packers-2019::flowers-flag-1': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/27852650/nfl-second-flag-lions-de-trey-flowers-was-error' },
+    'lions-packers-2019::flowers-flag-2': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/27852650/nfl-second-flag-lions-de-trey-flowers-was-error' },
+    'bucs-packers-2021::king-dpi': { label: 'NFL.com', url: 'https://www.nfl.com/news/aaron-rodgers-on-game-clinching-dpi-call-against-packers-that-was-a-bad-call' },
+    'bucs-packers-2021::lazard-no-hold': { label: 'ESPN', url: 'https://www.espn.com/story/_/id/30656411/questionable-nfl-playoff-officiating-decisions-happened-which-were-right' },
+    'falcons-bucs-2022::jarrett-rtp': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/34763681/falcons-lineman-unnecessarily-threw-tom-brady-ground-ref-says' },
+    'falcons-bucs-2022::alford-no-dpi': { label: 'Pewter Report', url: 'https://www.pewterreport.com/bucs-film-room-scotty-miller-redemption-game' },
+    'bills-chiefs-2023::toney-offside': { label: 'Associated Press', url: 'https://apnews.com/article/kansas-city-chiefs-kadarius-toney-offside-a81e77e06a1fa06490e9d303976148da' },
+    'bills-chiefs-2023::miller-no-offside': { label: 'News 4 Buffalo', url: 'https://www.wivb.com/sports/buffalo-bills/refs-had-it-out-for-us-chiefs-lash-out-at-officials-after-losing-to-bills' },
+    'immaculate-reception-1972::tatum-touch': { label: 'The New York Times', url: 'https://www.nytimes.com/packages/html/sports/year_in_sports/12.23.html' },
+    'immaculate-reception-1972::harris-catch': { label: 'Steelers.com', url: 'https://www.steelers.com/news/greatest-play-turns-40-today-9168308' },
+    'broncos-raiders-1978::lytle-progress': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html' },
+    'broncos-raiders-1978::moses-catch': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html' },
+    'steelers-oilers-1980::renfro-td': { label: 'The New York Times', url: 'https://www.nytimes.com/1980/01/07/archives/oilers-stifled-steelers-thwart-oilers-2713-and-capture-afc-title.html' },
+    'steelers-oilers-1980::blount-pi': { label: 'Behind the Steel Curtain', url: 'https://www.behindthesteelcurtain.com/2023/1/27/23379068/the-btsc-delorean-the-complete-catalog-of-steelers-afc-championship-games-1970s-edition-nfl-news' },
+    'redskins-49ers-1984::wright-pi': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/28397300/we-were-robbed-most-memorable-officiating-controversies-all-32-nfl-teams' },
+    'redskins-49ers-1984::lott-hold': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/28397300/we-were-robbed-most-memorable-officiating-controversies-all-32-nfl-teams' },
+    '49ers-redskins-1991::davis-no-pi': { label: 'The Baltimore Sun', url: 'https://www.baltimoresun.com/1991/01/13/montana-picks-redskins-apart-in-28-10-victory-49ers-interceptions-thwart-two-drives/' },
+    '49ers-redskins-1991::green-penalty': { label: 'The Baltimore Sun', url: 'https://www.baltimoresun.com/1991/01/13/montana-picks-redskins-apart-in-28-10-victory-49ers-interceptions-thwart-two-drives/' },
+    'giants-bengals-1994::sparks-pickup': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html' },
+    'giants-bengals-1994::sawyer-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html' },
+    'steelers-colts-1996::belser-no-pi': { label: 'Behind the Steel Curtain', url: 'https://www.behindthesteelcurtain.com/2022/11/28/23200693/looking-back-at-memorable-pittburgh-steelers-vs-indianapolis-colts-contests-nfl-news-week-12-preview' },
+    'steelers-colts-1996::stewart-td': { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-1996-01-15-sp-24919-story.html' },
+    'broncos-steelers-1998::scott-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html' },
+    'broncos-steelers-1998::lake-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html' },
+    '49ers-colts-1998::burris-hold': { label: 'CBS News', url: 'https://www.cbsnews.com/news/young-49ers-top-manning-colts/' },
+    '49ers-colts-1998::stokes-td': { label: 'CBS News', url: 'https://www.cbsnews.com/news/young-49ers-top-manning-colts/' }
+  };
   const DAILY_KEY = 'underReviewDailyV1';
 
   function localDateKey(d = new Date()) {
@@ -2180,6 +2422,7 @@
       const base = PLAY_POOL.find(p => p.id === call.variant);
       const options = call.options || base.verdictOptions;
       const irl = clamp(Number(call.irl) || 0, 0, options.length - 1);
+      const source = call.source || DAILY_SOURCES[`${game.id}::${call.id}`] || null;
       return {
         ...base,
         id: `${game.id}::${call.id}`,
@@ -2189,7 +2432,7 @@
         isObvious: false,
         daily: {
           gameId: game.id, date: game.date, matchup: game.matchup, gameName: game.nickname || game.short || '',
-          callTitle: call.title || base.label, callId: call.id, irlLabel: options[irl], why: call.why || ''
+          callTitle: call.title || base.label, callId: call.id, irlLabel: options[irl], why: call.why || '', source
         }
       };
     });
@@ -2227,7 +2470,7 @@
     heatMeter: $('#heatMeter'), heatFill: $('#heatFill'), heatPct: $('#heatPct'),
     playLabel: $('#playLabel'), camPill: $('#camPill'), camLabel: $('#camLabel'), frameBadge: $('#frameBadge'), zoomChip: $('#zoomChip'),
     feedback: $('#feedback'), feedbackKicker: $('#feedbackKicker'), feedbackTitle: $('#feedbackTitle'),
-    feedbackSub: $('#feedbackSub'), feedbackPts: $('#feedbackPts'),
+    feedbackSub: $('#feedbackSub'), feedbackSource: $('#feedbackSource'), feedbackPts: $('#feedbackPts'),
     clockFill: $('#clockFill'), liveDeck: $('#liveDeck'), replayDeck: $('#replayDeck'),
     replayBtn: $('#replayBtn'), scrubber: $('#scrubber'), scrubFill: $('#scrubFill'),
     scrubKey: $('#scrubKey'), scrubPlayhead: $('#scrubPlayhead'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
@@ -2584,6 +2827,7 @@
 
   function hideFeedback() {
     el.feedback.classList.remove('show');
+    if (el.feedbackSource) el.feedbackSource.hidden = true;
   }
 
   // Penalty flag toss: flies from the official's side onto the turf near the
@@ -2651,6 +2895,18 @@
     el.feedbackSub.textContent = o.sub;
     el.feedbackPts.textContent = state.mode === 'daily' ? (o.points > 0 ? '+1' : '—') : formatSigned(o.points);
     el.feedbackPts.className = `feedback-pts ${o.points > 0 ? 'pos' : o.points < 0 ? 'neg' : ''}`;
+    if (el.feedbackSource) {
+      const source = state.mode === 'daily' && o.source && o.source.url ? o.source : null;
+      if (source) {
+        el.feedbackSource.hidden = false;
+        el.feedbackSource.href = source.url;
+        el.feedbackSource.textContent = `SOURCE: ${source.label || 'Link'} ↗`;
+      } else {
+        el.feedbackSource.hidden = true;
+        el.feedbackSource.removeAttribute('href');
+        el.feedbackSource.textContent = '';
+      }
+    }
     el.feedback.classList.add('show');
   }
 
@@ -2941,7 +3197,8 @@
       playId: play.id, type: play.type, mode, kind, timedOut,
       choice: chosen, correctVerdict: play.correctVerdict, isCorrect: correct,
       scoreDelta, heatDelta, pace, streakAfter: newStreak, homeTeamFavored: play.homeTeamFavored,
-      note: play.daily ? play.daily.why : '', callTitle: play.daily ? play.daily.callTitle : ''
+      note: play.daily ? play.daily.why : '', callTitle: play.daily ? play.daily.callTitle : '',
+      source: play.daily ? play.daily.source : null
     };
     state.results.push(outcome);
     state.lastOutcome = outcome;
@@ -2997,7 +3254,7 @@
     }
     setDeck(mode === 'replay' ? 'replay' : 'live');
     setPhase('resolved');
-    showFeedback({ kind, kicker, title, sub, points: scoreDelta });
+    showFeedback({ kind, kicker, title, sub, points: scoreDelta, source: play.daily ? play.daily.source : null });
 
     const allowRiot = state.mode !== 'daily';
     if (newHeat >= 100 && allowRiot) state.resolvedTimer = 1.05;
@@ -3173,10 +3430,13 @@
       const trap = o.kind === 'unnecessary' ? '<span class="call-log-flag">REPLAY TRAP</span>' : '';
       const actualTag = isDaily ? 'IRL CALL' : 'ACTUAL';
       const note = isDaily && o.note ? `<div class="call-log-note">${escapeHtml(o.note)}</div>` : '';
+      const source = isDaily && o.source && o.source.url
+        ? `<div class="call-log-source">SOURCE: <a href="${escapeHtml(o.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.source.label || 'Source')} ↗</a></div>`
+        : '';
       return `<div class="call-log-row" data-delta="${ptsCls}">` +
         `<div class="call-log-top"><span class="call-log-type">${escapeHtml(typeLabel)}</span>` +
         `<b class="call-log-pts ${ptsCls}">${ptsText}</b></div>` +
-        `<div class="call-log-detail">YOU: <b>${escapeHtml(yours)}</b> · ${actualTag}: <b>${escapeHtml(actual)}</b>${trap}</div>${note}` +
+        `<div class="call-log-detail">YOU: <b>${escapeHtml(yours)}</b> · ${actualTag}: <b>${escapeHtml(actual)}</b>${trap}</div>${note}${source}` +
         `</div>`;
     }).join('');
     el.callLogCount.textContent = `${results.length} ${results.length === 1 ? 'CALL' : 'CALLS'}`;

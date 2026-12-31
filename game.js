@@ -55,7 +55,8 @@
   // World constants
   // ---------------------------------------------------------------------------
   const FIELD = { goalX: 100, endX: 110, sidelineY: 53.33, hashA: 23.58, hashB: 35.42 };
-  const BASE_VIEW_WIDTH = 22;         // world yards visible at zoom 1
+  const BASE_VIEW_WIDTH = 20;         // world yards visible at zoom 1
+  const SPRITE_SCALE = 1.12;          // draw player sprites larger so they read on small screens
   const SHOE_LEN = 0.46;              // used by scenarios for boundary foot math
   const BALL_RX = 0.42;               // ball half-length in yards (nose offset)
   const BALL_RY = 0.25;
@@ -63,8 +64,10 @@
   const LOOSE_R = 0.24;
 
   const TEAM = {
-    home: { name: 'HOME', jersey: '#F4F0E5', jerseyLight: '#FFFDF6', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C' },
-    away: { name: 'AWAY', jersey: '#EC5A1B', jerseyLight: '#FF7A33', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C' }
+    home: { name: 'HOME', jersey: '#F4F0E5', jerseyLight: '#FFFDF6', jerseyDark: '#D8D2C4', accent: '#FF6A1A', number: '#0A0B0D', pants: '#16191C',
+      helmet: ['#FFFFFF', '#EFE9DC', '#BDB6A6', '#7E7869'] },
+    away: { name: 'AWAY', jersey: '#EC5A1B', jerseyLight: '#FF7A33', jerseyDark: '#C4430E', accent: '#F4F0E5', number: '#FFFFFF', pants: '#17191C',
+      helmet: ['#FFC28A', '#FF8A3D', '#C4430E', '#742504'] }
   };
 
   // Haptic helper: safe on devices without navigator.vibrate.
@@ -979,7 +982,7 @@
       const Rstart = { x: 101.55, y: 43.45 };
       const routeFace = Math.atan2(Rcontact.y - Rstart.y, Rcontact.x - Rstart.x);
       const cbStart = mode === 'legal' ? { x: 101.15, y: 42.9 } : { x: 100.95, y: 42.55 };
-      const cbKey = mode === 'legal' ? { x: 105.12, y: 46.28 } : mode === 'early' ? { x: 104.95, y: 46.62 } : { x: 104.68, y: 46.48 };
+      const cbKey = mode === 'legal' ? { x: 105.12, y: 46.28 } : mode === 'early' ? { x: 104.56, y: 46.20 } : { x: 104.40, y: 46.16 };
 
       const qbFace = Math.atan2(T.y - 45.75, T.x - 94.0);
       const qbBody = (t) => { const u = easeInOut(clamp(t / 0.75)); return { x: lerp(94.25, 93.82, u), y: lerp(45.5, 45.98, u) }; };
@@ -1095,18 +1098,32 @@
           fx.push({ type: 'dot', x: T.x, y: T.y, r: 0.055, color: 'rgba(245,242,232,.75)', alpha: 0.8 });
         }
         if (mode === 'legal') {
-          if (t > key - 0.38) fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: 0.19, ry: 0.19, color: 'rgba(245,242,232,.72)', width: 0.04, alpha: clamp((t - (key - 0.38)) / 0.2) * 0.8 });
+          if (t > key - 0.38) {
+            const aa = clamp((t - (key - 0.38)) / 0.18);
+            const pulse = 0.5 + 0.5 * Math.sin(t * 8.5);
+            fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: 0.40 + 0.05 * pulse, ry: 0.40 + 0.05 * pulse, color: 'rgba(245,242,232,.95)', width: 0.075, alpha: 0.95 * aa });
+            fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: 0.62 + 0.08 * pulse, ry: 0.62 + 0.08 * pulse, color: 'rgba(245,242,232,.55)', width: 0.045, alpha: 0.65 * aa });
+          }
         } else {
-          const aa = clamp((t - (key - 0.34)) / 0.16);
-          const col = mode === 'obvious' ? '#FF6A1A' : '#FFD23F';
-          fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: mode === 'obvious' ? 0.34 : 0.25, ry: mode === 'obvious' ? 0.28 : 0.22, rot: rb.facing, color: col, width: 0.06, alpha: 0.95 * aa });
-          const b = localToWorld(rb, rb.facing, -0.05, 0.08);
-          fx.push({ type: 'line', x1: handTarget.x, y1: handTarget.y, x2: b.x, y2: b.y, color: 'rgba(244,240,229,.85)', width: 0.045, alpha: 0.85 * aa });
-          if (mode === 'obvious') fx.push({ type: 'arrow', x1: cb.x, y1: cb.y, x2: lerp(cb.x, rb.x, 0.85), y2: lerp(cb.y, rb.y, 0.85), color: 'rgba(255,106,26,.78)', width: 0.055, alpha: 0.85 * aa, head: 0.2 });
+          if (t > key - 0.34) {
+            const aa = clamp((t - (key - 0.34)) / 0.16);
+            const col = '#FFE04D';
+            const pulse = 0.5 + 0.5 * Math.sin(t * 9);
+            const r1x = (mode === 'obvious' ? 0.50 : 0.40) + 0.06 * pulse, r1y = (mode === 'obvious' ? 0.42 : 0.34) + 0.05 * pulse;
+            const r2x = (mode === 'obvious' ? 0.76 : 0.62) + 0.08 * pulse, r2y = (mode === 'obvious' ? 0.64 : 0.52) + 0.06 * pulse;
+            fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: r1x, ry: r1y, rot: rb.facing, color: 'rgba(6,10,8,.6)', width: 0.15, alpha: 0.9 * aa });
+            fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: r1x, ry: r1y, rot: rb.facing, color: col, width: 0.085, alpha: 0.98 * aa });
+            fx.push({ type: 'ring', x: handTarget.x, y: handTarget.y, rx: r2x, ry: r2y, rot: rb.facing, color: col, width: 0.05, alpha: 0.7 * aa });
+            const b = localToWorld(rb, rb.facing, -0.05, 0.08);
+            fx.push({ type: 'line', x1: handTarget.x, y1: handTarget.y, x2: b.x, y2: b.y, color: 'rgba(244,240,229,.95)', width: 0.07, alpha: 0.9 * aa });
+            if (mode === 'obvious') fx.push({ type: 'arrow', x1: cb.x, y1: cb.y, x2: lerp(cb.x, rb.x, 0.85), y2: lerp(cb.y, rb.y, 0.85), color: 'rgba(255,120,40,.95)', width: 0.085, alpha: 0.95 * aa, head: 0.24 });
+          }
         }
 
         const particles = mode !== 'legal' && t >= arrive ? burstAt(dropBurst, t - arrive, T.x, T.y) : [];
-        return { players: [qb, receiver, defender], ball, particles, marks: [], fx };
+        const lensOn = t >= key - 0.5 && t <= Math.min(dur, key + 1.0);
+        const contact = { x: handTarget.x, y: handTarget.y, alpha: lensOn ? clamp((t - (key - 0.5)) / 0.16, 0, 1) : 0 };
+        return { players: [qb, receiver, defender], ball, particles, marks: [], fx, contact };
       }
 
       return {
@@ -2333,8 +2350,8 @@
     'the-catch-1982::lott-dpi': { label: 'Sporting News', url: 'https://www.sportingnews.com/us/nfl/news/1981-nfc-championship-swing-right-option-dooms-dallas-tsn-archives/jowe3oh7koe91njko447b0l2g' },
     'the-catch-1982::clark-td': { label: '49ers.com', url: 'https://www.49ers.com/news/faithful-time-machine-relieving-the-1981-nfc-championship-game' },
     'emanuel-2000::emanuel-catch': { label: 'Buccaneers.com', url: 'https://www.buccaneers.com/news/8-controversial-buccaneers-game-moments-14835339' },
-    'giants-49ers-2003::final-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html' },
-    'giants-49ers-2003::ineligible': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html' },
+    'giants-49ers-2003::final-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html', backup: { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-2003-jan-07-sp-nfl7-story.html' } },
+    'giants-49ers-2003::ineligible': { label: 'The New York Times', url: 'https://www.nytimes.com/2003/01/06/sports/football/nfl-says-giants-game-ended-with-referee-error.html', backup: { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-2003-jan-07-sp-nfl7-story.html' } },
     'super-bowl-xl::jackson-opi': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
     'super-bowl-xl::ben-td': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
     'super-bowl-xl::locklear-hold': { label: 'The Seattle Times', url: 'https://www.seattletimes.com/sports/seahawks/super-bowl-ref-tells-hawks-he-blew-calls' },
@@ -2367,25 +2384,25 @@
     'bucs-packers-2021::king-dpi': { label: 'NFL.com', url: 'https://www.nfl.com/news/aaron-rodgers-on-game-clinching-dpi-call-against-packers-that-was-a-bad-call' },
     'bucs-packers-2021::lazard-no-hold': { label: 'ESPN', url: 'https://www.espn.com/story/_/id/30656411/questionable-nfl-playoff-officiating-decisions-happened-which-were-right' },
     'falcons-bucs-2022::jarrett-rtp': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/34763681/falcons-lineman-unnecessarily-threw-tom-brady-ground-ref-says' },
-    'falcons-bucs-2022::alford-no-dpi': { label: 'Pewter Report', url: 'https://www.pewterreport.com/bucs-film-room-scotty-miller-redemption-game' },
-    'bills-chiefs-2023::toney-offside': { label: 'Associated Press', url: 'https://apnews.com/article/kansas-city-chiefs-kadarius-toney-offside-a81e77e06a1fa06490e9d303976148da' },
-    'bills-chiefs-2023::miller-no-offside': { label: 'News 4 Buffalo', url: 'https://www.wivb.com/sports/buffalo-bills/refs-had-it-out-for-us-chiefs-lash-out-at-officials-after-losing-to-bills' },
+    'falcons-bucs-2022::alford-no-dpi': { label: 'Pewter Report', url: 'https://www.pewterreport.com/bucs-film-room-scotty-miller-redemption-game', backup: { label: 'Heavy.com', url: 'https://heavy.com/sports/nfl/tampa-bay-buccaneers/scotty-miller-penalty-falcons-tom-brady' } },
+    'bills-chiefs-2023::toney-offside': { label: 'Associated Press', url: 'https://apnews.com/article/kansas-city-chiefs-kadarius-toney-offside-a81e77e06a1fa06490e9d303976148da', backup: { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/39087991/chiefs-patrick-mahomes-andy-reid-criticize-offsides-call-negated-travis-kelce-lateral-td' } },
+    'bills-chiefs-2023::miller-no-offside': { label: 'News 4 Buffalo', url: 'https://www.wivb.com/sports/buffalo-bills/refs-had-it-out-for-us-chiefs-lash-out-at-officials-after-losing-to-bills', backup: { label: 'Sports Illustrated', url: 'https://www.si.com/nfl/2023/12/11/chiefs-bills-von-miller-offsides-mitchell-schwartz-video' } },
     'immaculate-reception-1972::tatum-touch': { label: 'The New York Times', url: 'https://www.nytimes.com/packages/html/sports/year_in_sports/12.23.html' },
     'immaculate-reception-1972::harris-catch': { label: 'Steelers.com', url: 'https://www.steelers.com/news/greatest-play-turns-40-today-9168308' },
-    'broncos-raiders-1978::lytle-progress': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html' },
-    'broncos-raiders-1978::moses-catch': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html' },
-    'steelers-oilers-1980::renfro-td': { label: 'The New York Times', url: 'https://www.nytimes.com/1980/01/07/archives/oilers-stifled-steelers-thwart-oilers-2713-and-capture-afc-title.html' },
+    'broncos-raiders-1978::lytle-progress': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html', backup: { label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/1977_Denver_Broncos_season' } },
+    'broncos-raiders-1978::moses-catch': { label: 'The New York Times', url: 'https://www.nytimes.com/1978/01/02/archives/raiders-coach-restrained-on-disputed-call-raiders-coach-restrained.html', backup: { label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/1977_Denver_Broncos_season' } },
+    'steelers-oilers-1980::renfro-td': { label: 'The New York Times', url: 'https://www.nytimes.com/1980/01/07/archives/oilers-stifled-steelers-thwart-oilers-2713-and-capture-afc-title.html', backup: { label: 'Steelers.com', url: 'https://www.steelers.com/news/steelers-win-4th-afc-title-5130349' } },
     'steelers-oilers-1980::blount-pi': { label: 'Behind the Steel Curtain', url: 'https://www.behindthesteelcurtain.com/2023/1/27/23379068/the-btsc-delorean-the-complete-catalog-of-steelers-afc-championship-games-1970s-edition-nfl-news' },
     'redskins-49ers-1984::wright-pi': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/28397300/we-were-robbed-most-memorable-officiating-controversies-all-32-nfl-teams' },
     'redskins-49ers-1984::lott-hold': { label: 'ESPN', url: 'https://www.espn.com/nfl/story/_/id/28397300/we-were-robbed-most-memorable-officiating-controversies-all-32-nfl-teams' },
     '49ers-redskins-1991::davis-no-pi': { label: 'The Baltimore Sun', url: 'https://www.baltimoresun.com/1991/01/13/montana-picks-redskins-apart-in-28-10-victory-49ers-interceptions-thwart-two-drives/' },
     '49ers-redskins-1991::green-penalty': { label: 'The Baltimore Sun', url: 'https://www.baltimoresun.com/1991/01/13/montana-picks-redskins-apart-in-28-10-victory-49ers-interceptions-thwart-two-drives/' },
-    'giants-bengals-1994::sparks-pickup': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html' },
-    'giants-bengals-1994::sawyer-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html' },
+    'giants-bengals-1994::sparks-pickup': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html', backup: { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-1994-12-12-sp-7968-story.html' } },
+    'giants-bengals-1994::sawyer-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1994/12/12/sports/pro-football-bengals-and-shula-don-t-like-the-calls.html', backup: { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-1994-12-12-sp-7968-story.html' } },
     'steelers-colts-1996::belser-no-pi': { label: 'Behind the Steel Curtain', url: 'https://www.behindthesteelcurtain.com/2022/11/28/23200693/looking-back-at-memorable-pittburgh-steelers-vs-indianapolis-colts-contests-nfl-news-week-12-preview' },
     'steelers-colts-1996::stewart-td': { label: 'Los Angeles Times', url: 'https://www.latimes.com/archives/la-xpm-1996-01-15-sp-24919-story.html' },
-    'broncos-steelers-1998::scott-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html' },
-    'broncos-steelers-1998::lake-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html' },
+    'broncos-steelers-1998::scott-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html', backup: { label: 'Steelers.com', url: 'https://www.steelers.com/news/1997-afc-championship-game-957121' } },
+    'broncos-steelers-1998::lake-dpi': { label: 'The New York Times', url: 'https://www.nytimes.com/1998/01/12/sports/pro-football-two-penalties-sting-steelers.html', backup: { label: 'Steelers.com', url: 'https://www.steelers.com/news/1997-afc-championship-game-957121' } },
     '49ers-colts-1998::burris-hold': { label: 'CBS News', url: 'https://www.cbsnews.com/news/young-49ers-top-manning-colts/' },
     '49ers-colts-1998::stokes-td': { label: 'CBS News', url: 'https://www.cbsnews.com/news/young-49ers-top-manning-colts/' }
   };
@@ -2470,7 +2487,7 @@
     heatMeter: $('#heatMeter'), heatFill: $('#heatFill'), heatPct: $('#heatPct'),
     playLabel: $('#playLabel'), camPill: $('#camPill'), camLabel: $('#camLabel'), frameBadge: $('#frameBadge'), zoomChip: $('#zoomChip'),
     feedback: $('#feedback'), feedbackKicker: $('#feedbackKicker'), feedbackTitle: $('#feedbackTitle'),
-    feedbackSub: $('#feedbackSub'), feedbackSource: $('#feedbackSource'), feedbackPts: $('#feedbackPts'),
+    feedbackSub: $('#feedbackSub'), feedbackSource: $('#feedbackSource'), feedbackBackup: $('#feedbackBackup'), feedbackPts: $('#feedbackPts'),
     clockFill: $('#clockFill'), liveDeck: $('#liveDeck'), replayDeck: $('#replayDeck'),
     replayBtn: $('#replayBtn'), scrubber: $('#scrubber'), scrubFill: $('#scrubFill'),
     scrubKey: $('#scrubKey'), scrubPlayhead: $('#scrubPlayhead'), scrubThumb: $('#scrubThumb'), scrubReadout: $('#scrubReadout'),
@@ -2901,10 +2918,27 @@
         el.feedbackSource.hidden = false;
         el.feedbackSource.href = source.url;
         el.feedbackSource.textContent = `SOURCE: ${source.label || 'Link'} ↗`;
+        if (el.feedbackBackup) {
+          const backup = source.backup && source.backup.url ? source.backup : null;
+          if (backup) {
+            el.feedbackBackup.hidden = false;
+            el.feedbackBackup.href = backup.url;
+            el.feedbackBackup.textContent = `FREE BACKUP: ${backup.label || 'Link'} ↗`;
+          } else {
+            el.feedbackBackup.hidden = true;
+            el.feedbackBackup.removeAttribute('href');
+            el.feedbackBackup.textContent = '';
+          }
+        }
       } else {
         el.feedbackSource.hidden = true;
         el.feedbackSource.removeAttribute('href');
         el.feedbackSource.textContent = '';
+        if (el.feedbackBackup) {
+          el.feedbackBackup.hidden = true;
+          el.feedbackBackup.removeAttribute('href');
+          el.feedbackBackup.textContent = '';
+        }
       }
     }
     el.feedback.classList.add('show');
@@ -3431,7 +3465,7 @@
       const actualTag = isDaily ? 'IRL CALL' : 'ACTUAL';
       const note = isDaily && o.note ? `<div class="call-log-note">${escapeHtml(o.note)}</div>` : '';
       const source = isDaily && o.source && o.source.url
-        ? `<div class="call-log-source">SOURCE: <a href="${escapeHtml(o.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.source.label || 'Source')} ↗</a></div>`
+        ? `<div class="call-log-source">SOURCE: <a href="${escapeHtml(o.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.source.label || 'Source')} ↗</a>${o.source.backup && o.source.backup.url ? ` · FREE BACKUP: <a href="${escapeHtml(o.source.backup.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.source.backup.label || 'Backup')} ↗</a>` : ''}</div>`
         : '';
       return `<div class="call-log-row" data-delta="${ptsCls}">` +
         `<div class="call-log-top"><span class="call-log-type">${escapeHtml(typeLabel)}</span>` +
@@ -3749,7 +3783,8 @@
     const rect = stage.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelBudget = Math.max(1, Math.sqrt(3400000 / (w * h)));
+    const dpr = Math.min(window.devicePixelRatio || 1, 3, pixelBudget);
     view.w = w; view.h = h; view.dpr = dpr;
     const pw = Math.max(1, Math.round(w * dpr));
     const ph = Math.max(1, Math.round(h * dpr));
@@ -3900,8 +3935,9 @@
     const hop = p.hop || 0;
     const look = playerLook(p);
     c.save();
-    c.translate(p.x + 0.42 + hop * 0.34, p.y + 0.5 + hop * 0.44);
+    c.translate(p.x + (0.42 + hop * 0.34) * SPRITE_SCALE, p.y + (0.5 + hop * 0.44) * SPRITE_SCALE);
     c.rotate(p.facing || 0);
+    c.scale(SPRITE_SCALE, SPRITE_SCALE);
     c.fillStyle = '#000';
     c.globalAlpha = clamp(0.17 - hop * 0.04, 0.08, 0.18);
     c.beginPath(); c.ellipse(-0.04, 0.02, 0.78 + hop * 0.13, 0.48 * look.bulk + hop * 0.08, 0, 0, TAU); c.fill();
@@ -4001,18 +4037,19 @@
     const cosF = Math.cos(facing), sinF = Math.sin(facing);
 
     const reachTarget = p.handTarget || sample.ball;
-    const dx = reachTarget.x - p.x, dy = reachTarget.y - bodyY;
+    const dx = (reachTarget.x - p.x) / SPRITE_SCALE, dy = (reachTarget.y - bodyY) / SPRITE_SCALE;
     const blx = dx * cosF + dy * sinF;
     const bly = -dx * sinF + dy * cosF;
 
     c.save();
     c.translate(p.x, bodyY);
     c.rotate(facing);
+    c.scale(SPRITE_SCALE, SPRITE_SCALE);
 
     // Legs and cleats sit under the shoulder pads.
     if (p.feet) {
       const feet = p.feet.map(f => {
-        const fdx = f.x - p.x, fdy = f.y - bodyY;
+        const fdx = (f.x - p.x) / SPRITE_SCALE, fdy = (f.y - bodyY) / SPRITE_SCALE;
         return { flx: fdx * cosF + fdy * sinF, fly: -fdx * sinF + fdy * cosF, angle: f.angle || 0, side: 0 };
       });
       // Keep set feet on separate hips so the two legs do not overlap.
@@ -4097,7 +4134,7 @@
     if (p.number) {
       c.save();
       c.translate(-0.06, 0); c.rotate(-Math.PI / 2); c.scale(0.01, 0.01);
-      c.font = '900 50px "Arial Narrow", Arial, sans-serif';
+      c.font = '900 56px "Arial Narrow", Arial, sans-serif';
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillStyle = 'rgba(0,0,0,.3)';
       c.fillText(String(p.number), 2.4, 2.6);
@@ -4124,8 +4161,9 @@
     c.beginPath(); c.ellipse(-hr * 0.12, hr * 0.11, hr * 1.05, hr, 0, 0, TAU); c.fill();
     c.beginPath(); c.arc(0, 0, hr, 0, TAU);
     const shell = c.createRadialGradient(-hr * 0.34, -hr * 0.4, hr * 0.08, 0, 0, hr * 1.05);
-    shell.addColorStop(0, '#515861'); shell.addColorStop(0.35, '#282D34');
-    shell.addColorStop(0.72, '#15191E'); shell.addColorStop(1, '#07090B');
+    const shellCols = team.helmet || ['#515861', '#282D34', '#15191E', '#07090B'];
+    shell.addColorStop(0, shellCols[0]); shell.addColorStop(0.35, shellCols[1]);
+    shell.addColorStop(0.72, shellCols[2]); shell.addColorStop(1, shellCols[3]);
     c.fillStyle = shell; c.fill();
     c.lineWidth = 0.05; c.strokeStyle = 'rgba(2,4,6,.95)'; c.stroke();
     c.save();
@@ -4136,7 +4174,7 @@
     c.fillRect(-hr, -hr * 0.215, hr * 2, hr * 0.065);
     c.fillStyle = 'rgba(0,0,0,.18)';
     c.fillRect(-hr, hr * 0.165, hr * 2, hr * 0.065);
-    c.strokeStyle = 'rgba(255,255,255,.30)'; c.lineWidth = hr * 0.14; c.lineCap = 'round';
+    c.strokeStyle = 'rgba(255,255,255,.42)'; c.lineWidth = hr * 0.14; c.lineCap = 'round';
     c.beginPath(); c.arc(0, 0, hr * 0.74, Math.PI * 1.08, Math.PI * 1.45); c.stroke();
     c.restore();
     // Ear holes.
@@ -5046,6 +5084,77 @@
     if (gate > 0.01) drawBroadcastBlock(c, W, H, u, time, gate);
   }
 
+  // Close-up bubble for pass-interference plays. The regular camera keeps the
+  // whole play in frame; this bubble magnifies the hands so the contact is easy
+  // to judge in live view and in Replay Assist.
+  function drawContactLens(c, W, H, time, frame) {
+    const contact = frame.sample && frame.sample.contact;
+    if (!contact || contact.alpha <= 0.01) return;
+    if (frame.mode === 'idle' || frame.mode === 'summary') return;
+    const u = clamp(W / 390, 0.82, 1.4);
+    const R = 64 * u;
+    const target = worldToStage(contact, frame, W, H);
+    const cx = clamp(W * 0.36 - 10 * u, R + 10 * u, W - R - 10 * u);
+    const cy = clamp(H * 0.30, R + 64 * u, H - R - 10 * u);
+    const fade = clamp(contact.alpha, 0, 1);
+    const lensScale = W * 4.25 / BASE_VIEW_WIDTH;
+
+    c.save();
+    c.globalAlpha = fade * 0.45;
+    c.fillStyle = '#000';
+    c.beginPath(); c.arc(cx + 2 * u, cy + 5 * u, R + 4 * u, 0, TAU); c.fill();
+    c.restore();
+
+    c.save();
+    c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.clip();
+    c.globalAlpha = fade;
+    c.fillStyle = '#0B3424'; c.fillRect(cx - R, cy - R, R * 2, R * 2);
+    c.translate(cx, cy);
+    c.scale(lensScale, lensScale);
+    c.translate(-contact.x, -contact.y);
+    drawWorld(c, frame, time, lensScale);
+    c.restore();
+
+    c.save();
+    c.globalAlpha = fade;
+    c.lineCap = 'round';
+    c.beginPath(); c.arc(cx, cy, R + 1.5 * u, 0, TAU);
+    c.lineWidth = 5 * u; c.strokeStyle = 'rgba(8,10,12,.94)'; c.stroke();
+    c.beginPath(); c.arc(cx, cy, R - 1 * u, 0, TAU);
+    c.lineWidth = 2 * u; c.strokeStyle = '#FFD23F'; c.stroke();
+
+    const dx = target.x - cx, dy = target.y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > R + 14 * u) {
+      const ux = dx / dist, uy = dy / dist;
+      const sx = cx + ux * (R + 5 * u), sy = cy + uy * (R + 5 * u);
+      const ex = target.x - ux * 7 * u, ey = target.y - uy * 7 * u;
+      c.strokeStyle = 'rgba(8,10,12,.8)'; c.lineWidth = 5.5 * u;
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(ex, ey); c.stroke();
+      c.strokeStyle = '#FFD23F'; c.lineWidth = 2.4 * u;
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(ex, ey); c.stroke();
+      c.beginPath(); c.arc(target.x, target.y, 6.5 * u, 0, TAU);
+      c.fillStyle = 'rgba(8,10,12,.85)'; c.fill();
+      c.beginPath(); c.arc(target.x, target.y, 3.4 * u, 0, TAU);
+      c.fillStyle = '#FFD23F'; c.fill();
+    }
+
+    const label = 'CONTACT ZOOM';
+    const fontPx = Math.max(8, Math.round(10 * u));
+    c.font = `900 ${fontPx}px "Arial Narrow", Arial, sans-serif`;
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    const tw = c.measureText(label).width;
+    const chipW = tw + 20 * u, chipH = 21 * u;
+    const lx = clamp(cx - chipW / 2, 8 * u, W - chipW - 8 * u);
+    const ly = clamp(cy + R + 9 * u, 8 * u, H - chipH - 8 * u);
+    rr(c, lx, ly, chipW, chipH, 6 * u);
+    c.fillStyle = 'rgba(10,11,13,.92)'; c.fill();
+    c.lineWidth = 1.2 * u; c.strokeStyle = 'rgba(255,210,63,.75)'; c.stroke();
+    c.fillStyle = '#F5F2E8';
+    c.fillText(label, lx + 10 * u, ly + chipH / 2 + 0.5 * u);
+    c.restore();
+  }
+
   function render(time) {
     const W = view.w, H = view.h;
     if (W < 2 || H < 2) return;
@@ -5070,6 +5179,7 @@
       drawAmbientDebris(ctx, W, H);
     }
     if (frame.mode === 'live') drawLiveOcclusion(ctx, W, H, time, frame);
+    drawContactLens(ctx, W, H, time, frame);
     if (frame.mode === 'resolved') {
       drawFlagToss(ctx, W, H, time, frame);
       drawRefSignal(ctx, W, H, time, frame);

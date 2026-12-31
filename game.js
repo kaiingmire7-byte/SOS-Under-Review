@@ -4105,6 +4105,33 @@
 
 
 
+  // Eight run frames per full stride (two steps). Each frame gives the foot
+  // position for one leg: fx is forward or back in yards, fy is height above
+  // the turf.
+  const RUN_FEET = [
+    { fx: 0.34, fy: 0.02 },  // contact: front foot lands
+    { fx: 0.20, fy: 0.00 },  // load: knee bends under weight
+    { fx: 0.02, fy: 0.00 },  // passing: foot under the hip
+    { fx: -0.22, fy: 0.02 }, // push-off: leg drives back
+    { fx: -0.38, fy: 0.14 }, // toe-off: leg trails, heel lifts
+    { fx: -0.34, fy: 0.34 }, // kick-back: heel rises behind
+    { fx: -0.06, fy: 0.36 }, // swing-through: knee comes forward
+    { fx: 0.26, fy: 0.28 }   // knee drive: foot high in front
+  ];
+
+  function runFoot(u) {
+    const x = (u - Math.floor(u)) * RUN_FEET.length;
+    const i = Math.floor(x), j = (i + 1) % RUN_FEET.length, k = x - i;
+    const a = RUN_FEET[i], b = RUN_FEET[j];
+    return { fx: a.fx + (b.fx - a.fx) * k, fy: a.fy + (b.fy - a.fy) * k };
+  }
+
+  // Body rises in flight and dips just after each foot lands.
+  function runBob(u) {
+    const w = u - Math.floor(u);
+    return 0.02 - 0.045 * Math.cos(TAU * 2 * (w - 0.12));
+  }
+
   // Upright sideline player sprite. Local space: x runs the way the player
   // faces (in yards), y is height above the turf. The figure flips with facing
   // so it reads from the referee's sideline view.
@@ -4116,11 +4143,13 @@
     const s = anchor.s;
     const hop = p.hop || 0;
     const phase = p.stride ?? 0;
+    const u = ((phase / TAU) % 1 + 1) % 1;
     const facing = p.facing || 0;
     const dir = Math.cos(facing) < -0.18 ? -1 : 1;
     const fx = anchor.x;
     const fy = anchor.y - hop * s;
     const planted = !!(p.feet && p.feet.length) || !!p.kneeDown;
+    const bob = planted ? 0 : runBob(u);
     const bulk = look.bulk;
     const outline = 'rgba(5,8,6,.94)';
     const lean = planted ? 0.02 : 0.085;
@@ -4141,7 +4170,6 @@
       targets.push({ back: false, x: reachLocal.x, y: reachLocal.y });
     } else {
       const pose = p.armPose || 'run';
-      const sw = Math.sin(phase);
       if (pose === 'carry') {
         targets.push({ back: true, x: shX + 0.10, y: 1.14 });
         targets.push({ back: false, x: shX + 0.23, y: 1.18 });
@@ -4155,8 +4183,10 @@
         targets.push({ back: true, x: shX + 0.22, y: 0.80 });
         targets.push({ back: false, x: shX + 0.30, y: 0.88 });
       } else {
-        targets.push({ back: true, x: shX + 0.01 - 0.27 * sw, y: 1.10 + 0.07 * Math.abs(sw) });
-        targets.push({ back: false, x: shX + 0.07 + 0.27 * sw, y: 1.12 + 0.08 * Math.abs(sw) });
+        // Opposite arm to leg: the near arm is back when the near leg is forward.
+        const swing = Math.cos(TAU * u);
+        targets.push({ back: true, x: shX + 0.03 - 0.30 * swing, y: 1.12 - 0.08 * swing, bend: 0.15 });
+        targets.push({ back: false, x: shX + 0.07 + 0.30 * swing, y: 1.12 + 0.08 * swing, bend: 0.16 });
       }
     }
 
@@ -4174,7 +4204,7 @@
       if (sy + dy < 0.2) dy = 0.2 - sy;
       const d = Math.hypot(dx, dy) || 1;
       const ux = dx / d, uy = dy / d;
-      const bend = 0.10 * (1 - 0.32 * Math.min(1, d / lim));
+      const bend = (arm.bend ?? 0.10) * (1 - 0.32 * Math.min(1, d / lim));
       const ex = sx + dx * 0.5 + uy * bend;
       const ey = sy + dy * 0.5 - ux * bend;
       const tx = sx + dx, ty = sy + dy;
@@ -4204,26 +4234,29 @@
     };
 
     // Far arm sits behind the torso.
+    c.save();
+    c.translate(0, bob);
     drawArm(targets[0]);
+    c.restore();
 
-    // Legs: planted stance or a running stride.
+    // Legs: planted stance or the running stride frames.
     const legs = [];
     if (planted) {
       legs.push({ fx: 0.19, fy: 0, back: true });
       legs.push({ fx: -0.13, fy: 0, back: false });
     } else {
       for (const back of [true, false]) {
-        const ph = phase + (back ? Math.PI : 0);
-        legs.push({ fx: 0.02 + 0.37 * Math.sin(ph), fy: 0.02 + 0.13 * Math.max(0, Math.sin(ph)), back });
+        const foot = runFoot(u + (back ? 0.5 : 0));
+        legs.push({ fx: foot.fx, fy: foot.fy, back });
       }
     }
     for (const leg of legs) {
-      const hipX = leg.back ? -0.03 : 0.03, hipY = 0.93;
+      const hipX = leg.back ? -0.03 : 0.03, hipY = 0.93 + bob;
       const ankleX = leg.fx, ankleY = leg.fy + 0.1;
       const dx = ankleX - hipX, dy = ankleY - hipY;
       const d = Math.hypot(dx, dy) || 1;
       const ux = dx / d, uy = dy / d;
-      const bend = 0.1 * (1 - 0.3 * Math.min(1, d / 0.92));
+      const bend = 0.07 + 0.16 * (1 - Math.min(1, d / 0.92));
       const kx = hipX + dx * 0.5 - uy * bend;
       const ky = hipY + dy * 0.5 + ux * bend;
       const legW = 0.2 * bulk;
@@ -4237,9 +4270,11 @@
       c.strokeStyle = leg.back ? team.accentDark : team.accent; c.lineWidth = 0.04; c.stroke();
       c.beginPath(); c.moveTo(kx, ky); c.lineTo(ankleX, ankleY);
       c.strokeStyle = leg.back ? team.socksDark : team.socks; c.lineWidth = 0.16 * bulk; c.stroke();
-      // Cleat.
+      // Cleat: tilts with the foot when it leaves the turf.
       c.save();
       c.translate(leg.fx, leg.fy + 0.055);
+      const lift = clamp((leg.fy - 0.03) / 0.14, 0, 1);
+      c.rotate(clamp((leg.fx - 0.10) * 0.75, -0.5, 0.22) * lift);
       c.beginPath(); rr(c, -0.145, -0.06, 0.37, 0.115, 0.05);
       c.fillStyle = '#0C0F12'; c.fill();
       c.lineWidth = 0.032; c.strokeStyle = outline; c.stroke();
@@ -4248,7 +4283,9 @@
       c.restore();
     }
 
-    // Padded torso.
+    // Padded torso, riding on the stride bob.
+    c.save();
+    c.translate(0, bob);
     c.beginPath();
     c.moveTo(-0.17, 0.91);
     c.quadraticCurveTo(-0.215, 1.08, -0.16 + lean, 1.37);
@@ -4336,6 +4373,7 @@
 
     // Near arm in front of the body.
     drawArm(targets[1]);
+    c.restore();
     c.restore();
   }
 

@@ -3023,7 +3023,11 @@
   // Cast a screen point back into the world and pick where it meets chest height.
   // That keeps a double-tap zoom centered on the players, not on the grass behind them.
   function screenToBaseWorld(sx, sy) {
-    const base = state.scenario.cameras[state.cameraMode];
+    const sc = state.scenario;
+    const base0 = sc.cameras[state.cameraMode];
+    // Use the same ball follow as buildFrame so the tap focus lands on the player.
+    const tNow = sc.replayStart + clamp(state.replayProgress, 0, 1) * (sc.replayEnd - sc.replayStart);
+    const base = followBall(base0, sc.sample(tNow).ball);
     const cam = makeSideCam({ cam: base, shakeX: 0, shakeY: 0 }, view.w, view.h);
     const nx = (sx - cam.W / 2) / cam.focal;
     const ny = -(sy - cam.H / 2) / cam.focal;
@@ -4344,6 +4348,10 @@
     c.save();
     c.translate(p.x, p.y);
     c.rotate(ball.rot || 0);
+    // Dark halo keeps the ball readable on top of jerseys, helmets and turf.
+    const halo = Math.max(1.8, 0.058 * s);
+    c.beginPath(); c.ellipse(0, 0, rx + halo, ry + halo, 0, 0, TAU);
+    c.fillStyle = 'rgba(5,8,6,.84)'; c.fill();
     c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU);
     const g = c.createLinearGradient(-rx, -ry, rx, ry);
     g.addColorStop(0, '#E09A5E'); g.addColorStop(0.5, '#B65F28'); g.addColorStop(1, '#7E3A15');
@@ -4465,18 +4473,53 @@
     c.globalAlpha = 1;
   }
 
+  // Dotted arc of where the ball has been so far in the replay.
+  function drawBallPath(c, frame) {
+    if (frame.mode !== 'replay' || !frame.sc) return;
+    const sc = frame.sc;
+    const t0 = sc.replayStart, t1 = frame.t;
+    if (t1 - t0 < 0.06) return;
+    const steps = 34;
+    c.save();
+    let lx = 0, ly = 0, hasLast = false;
+    for (let i = 0; i <= steps; i++) {
+      const k = i / steps;
+      const b = sc.sample(t0 + (t1 - t0) * k).ball;
+      if (!b) continue;
+      const p = proj(b.x, b.y, b.z || 0);
+      if (!p) continue;
+      if (hasLast && Math.hypot(p.x - lx, p.y - ly) < 4.5) continue;
+      const r = Math.max(1.3, 0.05 * p.s) * (0.72 + 0.4 * k);
+      c.globalAlpha = 0.14 + 0.62 * k * k;
+      c.beginPath(); c.arc(p.x, p.y, r, 0, TAU);
+      c.fillStyle = '#F5F2E8'; c.fill();
+      c.lineWidth = 1; c.strokeStyle = 'rgba(8,10,12,.6)'; c.stroke();
+      lx = p.x; ly = p.y; hasLast = true;
+    }
+    c.restore();
+  }
+
+  // View-space depth from the sideline camera. Bigger depth is farther away.
+  function viewDepth(cam, p) {
+    return (p.x - cam.ex) * cam.fx + (p.y - cam.ey) * cam.fy - cam.ez * cam.fz;
+  }
+
   function drawWorld(c, W, H, frame, time) {
     const sample = frame.sample;
     drawField(c, W, H);
-    const players = sample.players.slice().sort((a, b) => a.y - b.y);
+    const cam = sideCam;
+    const players = sample.players.slice();
+    if (cam) players.sort((a, b) => viewDepth(cam, b) - viewDepth(cam, a));
+    else players.sort((a, b) => a.y - b.y);
     for (const p of players) drawPlayerShadow(c, p);
     drawBallShadow(c, sample.ball);
     drawMarks(c, sample.marks);
     for (const p of players) drawPlayer(c, p, sample);
     drawFx(c, sample.fx);
+    drawBallPath(c, frame);
     drawBallHeightLine(c, sample.ball);
-    drawBall(c, sample.ball);
     drawParticles(c, sample.particles);
+    drawBall(c, sample.ball);
   }
 
   // ===========================================================================
@@ -4488,6 +4531,16 @@
       previewScenario = SCENARIOS[def.type].build(def);
     }
     return previewScenario;
+  }
+
+  // Gentle camera pan toward the ball so deep passes stay in the frame.
+  function followBall(base, ball) {
+    if (!ball || !base) return base;
+    return {
+      x: base.x + clamp((ball.x - base.x) * 0.36, -2.0, 2.0),
+      y: base.y + clamp((ball.y - base.y) * 0.24, -1.0, 1.0),
+      zoom: base.zoom
+    };
   }
 
   function buildFrame(time) {
@@ -4555,6 +4608,11 @@
       } else if (occ === 'broadcast-block') {
         cam.zoom *= 1.06;
       }
+    }
+
+    // Follow the ball in live and replay. Skip during 2x tap zoom, which uses a fixed focus.
+    if ((mode === 'live' || mode === 'replay') && !(mode === 'replay' && state.zoom2x && state.zoomFocus)) {
+      cam = followBall(cam, sample.ball);
     }
 
     let shakeX = 0, shakeY = 0;

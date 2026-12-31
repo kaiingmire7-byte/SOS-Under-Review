@@ -14,7 +14,8 @@ const MIN_CALLS = 60;
 const REQUEST_TIMEOUT_MS = 20000;
 const REQUEST_ATTEMPTS = 3;
 const CONCURRENCY = 6;
-const BLOCKED_STATUSES = new Set([401, 402, 403, 429]);
+// Sites often answer bots with a paywall, auth check or block page instead of a dead link.
+const BLOCKED_STATUSES = new Set([401, 402, 403, 406, 429]);
 
 function extractLiteral(source, name) {
   const marker = `const ${name} = `;
@@ -182,6 +183,24 @@ function validateData({ playPool, games, sources }) {
           continue;
         }
         if (!isNonEmptyString(source.label)) errors.push(`${key}: source label is missing.`);
+        if (source.backup !== undefined) {
+          const backup = source.backup;
+          if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
+            errors.push(`${key}: backup must be an object.`);
+          } else {
+            if (!isNonEmptyString(backup.label)) errors.push(`${key}: backup label is missing.`);
+            if (!isNonEmptyString(backup.url)) {
+              errors.push(`${key}: backup URL is missing.`);
+            } else {
+              try {
+                const parsedBackup = new URL(backup.url);
+                if (parsedBackup.protocol !== 'https:') errors.push(`${key}: backup URL must use https.`);
+              } catch {
+                errors.push(`${key}: backup URL is invalid.`);
+              }
+            }
+          }
+        }
         if (!isNonEmptyString(source.url)) {
           errors.push(`${key}: source URL is missing.`);
           continue;
@@ -279,8 +298,11 @@ async function mapWithLimit(items, limit, worker) {
 async function checkLinks(sources) {
   const urlsBySource = new Map();
   for (const [key, source] of Object.entries(sources)) {
-    if (!urlsBySource.has(source.url)) urlsBySource.set(source.url, []);
-    urlsBySource.get(source.url).push(key);
+    const urls = [source && source.url, source && source.backup && source.backup.url].filter((value) => typeof value === 'string' && value.trim().length > 0);
+    for (const url of urls) {
+      if (!urlsBySource.has(url)) urlsBySource.set(url, []);
+      urlsBySource.get(url).push(key);
+    }
   }
 
   const urls = [...urlsBySource.keys()].sort();

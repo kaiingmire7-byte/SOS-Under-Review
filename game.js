@@ -5109,12 +5109,15 @@
   function spriteAlreadyHoldsBall(sample) {
     if (SpriteRenderer.active !== 'precut-sprites' || !sample || !sample.ball) return false;
     const b = sample.ball;
+    const playType = state.current && state.current.type;
+    // On strip-sack / pass plays, show the ball as soon as it separates or is released
+    const maxHoldDist = playType === 'stripSack' ? 0.92 : 1.75;
     const players = sample.players || [];
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (p.team === 'home') {
         const dist = Math.hypot((p.x || 0) - (b.x || 0), (p.y || 0) - (b.y || 0));
-        if (dist <= 1.75) return true;
+        if (dist <= maxHoldDist) return true;
       }
     }
     return false;
@@ -5127,13 +5130,16 @@
     const sample = frame.sample;
     const hideProceduralBall = spriteAlreadyHoldsBall(sample);
     const showContactRings = state.phase === 'replay' || state.phase === 'resolved';
+    const usePrecutShadows = SpriteRenderer.active === 'precut-sprites';
 
     drawField(c, W, H);
     const cam = sideCam;
     const players = sample.players.slice();
     if (cam) players.sort((a, b) => viewDepth(cam, b) - viewDepth(cam, a));
     else players.sort((a, b) => a.y - b.y);
-    for (const p of players) drawPlayerShadow(c, p);
+    if (!usePrecutShadows) {
+      for (const p of players) drawPlayerShadow(c, p);
+    }
     if (!hideProceduralBall) drawBallShadow(c, sample.ball);
     if (showContactRings) drawMarks(c, sample.marks);
     for (const p of players) drawPlayer(c, p, sample);
@@ -5193,8 +5199,20 @@
         t = sc.replayStart + clamp(state.replayProgress, 0, 1) * (sc.replayEnd - sc.replayStart);
         sample = sc.sample(t);
         const base = sc.cameras[state.cameraMode] || sc.cameras[0];
-        if (state.zoom2x && state.zoomFocus) cam = { x: state.zoomFocus.x, y: state.zoomFocus.y, zoom: base.zoom * 2 };
-        else cam = { x: base.x, y: base.y, zoom: base.zoom };
+        if (state.zoom2x && state.zoomFocus) {
+          cam = { x: state.zoomFocus.x, y: state.zoomFocus.y, zoom: base.zoom * 2 };
+        } else {
+          // Real Replay Assist punch-in crop centered on ball nose / goal-line chalk / pylon near proof frame
+          const proofProx = smooth(clamp(1 - Math.abs(t - sc.keyTime) / 0.45, 0, 1));
+          const closeRef = sc.cameras[1] || base;
+          const focusX = sample.ball ? lerp(closeRef.x, sample.ball.x, 0.48) : closeRef.x;
+          const focusY = sample.ball ? lerp(closeRef.y, sample.ball.y, 0.48) : closeRef.y;
+          cam = {
+            x: lerp(base.x, focusX, 0.42 * proofProx),
+            y: lerp(base.y, focusY, 0.42 * proofProx),
+            zoom: base.zoom * (1.14 + 0.36 * proofProx)
+          };
+        }
         mode = 'replay';
       } else if (state.phase === 'resolved') {
         t = sc.keyTime; sample = sc.sample(t);

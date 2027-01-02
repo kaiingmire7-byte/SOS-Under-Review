@@ -3040,7 +3040,7 @@
     const base = followBall(base0, sc.sample(tNow).ball);
     const cam = makeSideCam({ cam: base, shakeX: 0, shakeY: 0 }, view.w, view.h);
     const nx = (sx - cam.W / 2) / cam.focal;
-    const ny = -(sy - cam.H / 2) / cam.focal;
+    const ny = -(sy - (cam.centerY ?? cam.H / 2)) / cam.focal;
     const dx = cam.fx + cam.rx * nx + cam.ux * ny;
     const dy = cam.fy + cam.ry * nx + cam.uy * ny;
     const dz = cam.fz + cam.rz * nx + cam.uz * ny;
@@ -3848,10 +3848,11 @@
     const ux = -fz * ry;
     const uy = fz * rx;
     const uz = fx * ry - fy * rx;
-    const focal = fl * W * zoom / SIDE_VIEW_YARDS;
+    const focal = fl * W * zoom * 1.08 / SIDE_VIEW_YARDS;
+    const centerY = H * 0.59;
     const shakeX = frame.shakeX || 0, shakeY = frame.shakeY || 0;
-    const horizonY = H / 2 - focal * (uy / fy) + shakeY;
-    return { ex, ey, ez, fx, fy, fz, rx, ry, rz: 0, ux, uy, uz, focal, W, H, shakeX, shakeY, horizonY };
+    const horizonY = centerY - focal * (uy / fy) + shakeY;
+    return { ex, ey, ez, fx, fy, fz, rx, ry, rz: 0, ux, uy, uz, focal, W, H, centerY, shakeX, shakeY, horizonY };
   }
 
   function projCam(cam, x, y, z) {
@@ -3861,7 +3862,7 @@
     const k = cam.focal / depth;
     return {
       x: cam.W / 2 + (vx * cam.rx + vy * cam.ry) * k + cam.shakeX,
-      y: cam.H / 2 - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * k + cam.shakeY,
+      y: cam.centerY - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * k + cam.shakeY,
       s: k,
       depth
     };
@@ -4143,13 +4144,14 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Modular Sprite Renderer Registry (drop-in swap hook: window.UnderReviewSprites)
-  // Allows swapping alternative art sheets without touching replay scrubbing,
-  // scoring, or Crowd Heat logic.
+  // Modular Character & Sprite-Sheet Layer (window.UnderReviewSprites)
+  // Completely replaces jointed stick-limb rigs with a single swappable
+  // character renderer supporting pre-rendered sprite sheets or unified
+  // comic-inked athletic silhouettes.
   // ---------------------------------------------------------------------------
   const SpriteRenderer = (() => {
     const sheets = Object.create(null);
-    let activeName = 'comic-broadcast';
+    let activeName = 'comic-portrait';
     let halftonePattern = null;
 
     function getHalftonePattern(c) {
@@ -4171,24 +4173,8 @@
       return halftonePattern;
     }
 
-    // Tapered athletic limb polygon with rounded caps (replaces flat stick strokes).
-    function traceTaperedLimb(c, x1, y1, r1, x2, y2, r2) {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const len = Math.hypot(dx, dy) || 0.001;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const ang = Math.atan2(dy, dx);
-      c.beginPath();
-      c.moveTo(x1 + nx * r1, y1 + ny * r1);
-      c.lineTo(x2 + nx * r2, y2 + ny * r2);
-      c.arc(x2, y2, r2, ang + Math.PI * 0.5, ang - Math.PI * 0.5, true);
-      c.lineTo(x1 - nx * r1, y1 - ny * r1);
-      c.arc(x1, y1, r1, ang - Math.PI * 0.5, ang + Math.PI * 0.5, true);
-      c.closePath();
-    }
-
-    function drawComicPlayer(c, p, sample, h) {
+    // Unified comic-inked athletic football silhouette (no stick-limb rig).
+    function drawComicPortraitPlayer(c, p, sample, h) {
       const team = h.TEAM[p.team] || h.TEAM.home;
       const look = h.playerLook(p);
       const anchor = h.proj(p.x, p.y, 0);
@@ -4205,47 +4191,16 @@
       const bob = planted ? 0 : h.runBob(u);
       const bulk = look.bulk;
       const ink = '#06080B';
-
-      // Aggressive forward-lean posture during sprints, cuts, catches, and dives.
       const pose = p.armPose || 'run';
-      let lean = planted ? 0.05 : 0.135;
-      if (pose === 'reach' || p.reachBall) lean = 0.185;
-      else if (pose === 'down') lean = 0.21;
-      else if (pose === 'carry') lean = planted ? 0.08 : 0.16;
-      else if (pose === 'brace') lean = 0.14;
-      if (hop > 0.12) lean += 0.04;
-      const shX = 0.03 + lean;
 
-      // Hands: hand target or ball when reaching, else pose-based.
-      let reach = null;
-      if (p.handTarget) reach = { x: p.handTarget.x, y: p.handTarget.y, z: 1.08 };
-      else if (p.reachBall && sample.ball) reach = { x: sample.ball.x, y: sample.ball.y, z: Math.max(0.18, (sample.ball.z || 0) + 0.05) };
-      let reachLocal = null;
-      if (reach) {
-        const rp = h.proj(reach.x, reach.y, reach.z);
-        if (rp) reachLocal = { x: ((rp.x - fx) / s) * dir, y: (fy - rp.y) / s };
-      }
-      const targets = [];
-      if (reachLocal) {
-        targets.push({ back: true, x: reachLocal.x - 0.11, y: reachLocal.y - 0.06 });
-        targets.push({ back: false, x: reachLocal.x, y: reachLocal.y });
-      } else if (pose === 'carry') {
-        targets.push({ back: true, x: shX + 0.12, y: 1.13 });
-        targets.push({ back: false, x: shX + 0.25, y: 1.17 });
-      } else if (pose === 'reach') {
-        targets.push({ back: true, x: shX + 0.48, y: 1.42 });
-        targets.push({ back: false, x: shX + 0.58, y: 1.48 });
-      } else if (pose === 'brace') {
-        targets.push({ back: true, x: shX + 0.32, y: 1.12 });
-        targets.push({ back: false, x: shX + 0.40, y: 1.18 });
-      } else if (pose === 'down') {
-        targets.push({ back: true, x: shX + 0.24, y: 0.78 });
-        targets.push({ back: false, x: shX + 0.34, y: 0.86 });
-      } else {
-        const swing = Math.cos(TAU * u);
-        targets.push({ back: true, x: shX + 0.02 - 0.33 * swing, y: 1.10 - 0.09 * swing, bend: 0.17 });
-        targets.push({ back: false, x: shX + 0.08 + 0.33 * swing, y: 1.10 + 0.09 * swing, bend: 0.18 });
-      }
+      // Forward-lean drive angle for cuts, catches, and dives.
+      let tilt = planted ? 0.06 : 0.17;
+      if (pose === 'reach' || p.reachBall) tilt = 0.24;
+      else if (pose === 'down') tilt = 0.30;
+      else if (pose === 'carry') tilt = planted ? 0.10 : 0.21;
+      if (hop > 0.12) tilt += 0.06;
+
+      const stride = planted ? 0 : Math.sin(TAU * u);
 
       c.save();
       c.translate(fx, fy);
@@ -4253,199 +4208,102 @@
       c.lineCap = 'round';
       c.lineJoin = 'round';
 
-      // Athletic tapered arm (broad deltoid/bicep -> tapered forearm -> gloved hand)
-      const drawArm = (arm) => {
-        const sx = shX + (arm.back ? -0.04 : 0.03);
-        const sy = 1.46;
-        let dx = arm.x - sx, dy = arm.y - sy;
-        const d0 = Math.hypot(dx, dy) || 1;
-        const lim = 0.66;
-        if (d0 > lim) { dx *= lim / d0; dy *= lim / d0; }
-        if (sy + dy < 0.2) dy = 0.2 - sy;
-        const d = Math.hypot(dx, dy) || 1;
-        const ux = dx / d, uy = dy / d;
-        const bend = (arm.bend ?? 0.11) * (1 - 0.30 * Math.min(1, d / lim));
-        const ex = sx + dx * 0.5 + uy * bend;
-        const ey = sy + dy * 0.5 - ux * bend;
-        const tx = sx + dx, ty = sy + dy;
+      // 1. Grounded cleat contact shadows on the turf (stays on ground even on hop)
+      c.save();
+      c.translate(0, -hop);
+      const shadowAlpha = h.clamp(0.46 - hop * 0.22, 0.14, 0.46);
+      c.fillStyle = `rgba(4, 7, 10, ${shadowAlpha})`;
+      const f1x = planted ? 0.20 : 0.24 * stride + 0.06;
+      const f2x = planted ? -0.16 : -0.24 * stride - 0.04;
+      c.beginPath(); c.ellipse(f1x, 0.015, 0.22, 0.055, 0, 0, TAU); c.fill();
+      c.beginPath(); c.ellipse(f2x, 0.015, 0.20, 0.050, 0, 0, TAU); c.fill();
+      c.restore();
 
-        const rSh = (arm.back ? 0.105 : 0.118) * bulk;
-        const rEl = (arm.back ? 0.074 : 0.082) * bulk;
-        const rWr = (arm.back ? 0.056 : 0.062) * bulk;
-
-        // Upper arm (jersey sleeve)
-        traceTaperedLimb(c, sx, sy, rSh, ex, ey, rEl);
-        c.fillStyle = arm.back ? team.jerseyDark : team.jersey;
+      // 2. Unified athletic lower-body stride block & grounded cleats (no stick lines)
+      const drawStrideBoot = (footX, footY, isBack) => {
+        c.save();
+        // Solid athletic thigh/calf wedge anchored to hip
+        const hipX = isBack ? -0.05 : 0.06;
+        const hipY = 0.94 + bob;
+        c.beginPath();
+        c.moveTo(hipX - 0.15 * bulk, hipY);
+        c.quadraticCurveTo(h.lerp(hipX, footX, 0.45) - 0.16 * bulk, h.lerp(hipY, footY, 0.45), footX - 0.09, footY + 0.10);
+        c.lineTo(footX + 0.11, footY + 0.10);
+        c.quadraticCurveTo(h.lerp(hipX, footX, 0.45) + 0.14 * bulk, h.lerp(hipY, footY, 0.45), hipX + 0.15 * bulk, hipY);
+        c.closePath();
+        c.fillStyle = isBack ? '#090B0E' : team.pants;
         c.fill();
-        c.lineWidth = 0.046;
+        // Lower sock band clipped inside leg block
+        c.save();
+        c.clip();
+        c.fillStyle = isBack ? team.socksDark : team.socks;
+        c.fillRect(footX - 0.24, footY, 0.48, 0.42);
+        c.fillStyle = isBack ? 'rgba(255,255,255,0.38)' : '#FFFFFF';
+        c.fillRect(footX - 0.24, footY + 0.34, 0.48, 0.055);
+        c.fillStyle = isBack ? team.accentDark : team.accent;
+        c.fillRect(hipX - 0.05, footY + 0.42, 0.06, 0.56);
+        c.restore();
+        c.lineWidth = 0.054;
         c.strokeStyle = ink;
         c.stroke();
 
-        // Retro double sleeve stripe
+        // Grounded athletic cleat with white midsole & studs
+        c.save();
+        c.translate(footX, footY + 0.055);
         c.beginPath();
-        c.moveTo(h.lerp(sx, ex, 0.58), h.lerp(sy, ey, 0.58));
-        c.lineTo(h.lerp(sx, ex, 0.78), h.lerp(sy, ey, 0.78));
-        c.strokeStyle = arm.back ? team.accentDark : team.accent;
-        c.lineWidth = rEl * 1.45;
-        c.lineCap = 'butt';
-        c.stroke();
-        c.lineCap = 'round';
-
-        // Tapered forearm
-        traceTaperedLimb(c, ex, ey, rEl * 0.96, tx, ty, rWr);
-        c.fillStyle = look.longSleeves ? (arm.back ? team.jerseyDark : team.jersey) : look.skin;
+        c.moveTo(-0.16, -0.055);
+        c.lineTo(0.24, -0.055);
+        c.quadraticCurveTo(0.27, -0.03, 0.24, 0.025);
+        c.quadraticCurveTo(0.14, 0.072, -0.05, 0.074);
+        c.lineTo(-0.15, 0.058);
+        c.closePath();
+        c.fillStyle = '#0A0D12';
         c.fill();
         c.lineWidth = 0.042;
         c.strokeStyle = ink;
         c.stroke();
-
-        if (look.wristTape) {
-          c.beginPath();
-          c.moveTo(h.lerp(ex, tx, 0.66), h.lerp(ey, ty, 0.66));
-          c.lineTo(h.lerp(ex, tx, 0.88), h.lerp(ey, ty, 0.88));
-          c.strokeStyle = '#FFFFFF';
-          c.lineWidth = rWr * 1.75;
-          c.lineCap = 'butt';
-          c.stroke();
-          c.lineCap = 'round';
-        }
-
-        // Bold gloved hand
-        c.beginPath();
-        c.arc(tx, ty, 0.088 * bulk, 0, TAU);
-        c.fillStyle = arm.back ? team.accentDark : team.accent;
-        c.fill();
-        c.lineWidth = 0.044;
-        c.strokeStyle = ink;
-        c.stroke();
+        c.fillStyle = '#FFFFFF';
+        c.fillRect(-0.14, -0.06, 0.36, 0.025);
+        c.fillStyle = isBack ? team.accentDark : team.accent;
+        c.fillRect(0.02, -0.015, 0.11, 0.042);
+        c.restore();
+        c.restore();
       };
 
-      // Far arm behind torso
+      const backLift = planted ? 0 : Math.max(0, -stride) * 0.14;
+      const frontLift = planted ? 0 : Math.max(0, stride) * 0.14;
+      drawStrideBoot(f2x, backLift, true);
+      drawStrideBoot(f1x, frontLift, false);
+
+      // 3. Upper-body heroic portrait silhouette (broad shoulder pads + seated helmet)
       c.save();
       c.translate(0, bob);
-      drawArm(targets[0]);
-      c.restore();
+      c.translate(0, 0.92);
+      c.rotate(-tilt);
+      c.translate(0, -0.92);
 
-      // Athletic tapered legs (muscular thigh -> defined calf -> sculpted cleat)
-      const legs = [];
-      if (planted) {
-        legs.push({ fx: 0.21, fy: 0, back: true });
-        legs.push({ fx: -0.14, fy: 0, back: false });
-      } else {
-        for (const back of [true, false]) {
-          const foot = h.runFoot(u + (back ? 0.5 : 0));
-          legs.push({ fx: foot.fx, fy: foot.fy, back });
-        }
-      }
+      const padW = (look.kind === 'line' ? 1.24 : 1.14) * bulk;
 
-      for (const leg of legs) {
-        const hipX = leg.back ? -0.04 : 0.04;
-        const hipY = 0.93 + bob;
-        const ankleX = leg.fx;
-        const ankleY = leg.fy + 0.105;
-        const dx = ankleX - hipX, dy = ankleY - hipY;
-        const d = Math.hypot(dx, dy) || 1;
-        const ux = dx / d, uy = dy / d;
-        const bend = 0.085 + 0.17 * (1 - Math.min(1, d / 0.92));
-        const kx = hipX + dx * 0.5 - uy * bend;
-        const ky = hipY + dy * 0.5 + ux * bend;
-
-        const rHip = 0.132 * bulk;
-        const rKnee = 0.094 * bulk;
-        const rAnkle = 0.062 * bulk;
-
-        // Tapered thigh (pants)
-        traceTaperedLimb(c, hipX, hipY, rHip, kx, ky, rKnee);
-        c.fillStyle = leg.back ? '#090B0E' : team.pants;
-        c.fill();
-        c.lineWidth = 0.05;
-        c.strokeStyle = ink;
-        c.stroke();
-
-        // Retro bold pants side-stripe
-        c.beginPath();
-        c.moveTo(h.lerp(hipX, kx, 0.12) - 0.045, h.lerp(hipY, ky, 0.12));
-        c.lineTo(h.lerp(hipX, kx, 0.88) - 0.04, h.lerp(hipY, ky, 0.88));
-        c.strokeStyle = leg.back ? team.accentDark : team.accent;
-        c.lineWidth = 0.045;
-        c.stroke();
-
-        // Tapered calf (high-contrast socks)
-        traceTaperedLimb(c, kx, ky, rKnee * 0.92, ankleX, ankleY, rAnkle);
-        c.fillStyle = leg.back ? team.socksDark : team.socks;
-        c.fill();
-        c.lineWidth = 0.046;
-        c.strokeStyle = ink;
-        c.stroke();
-
-        // Sock upper stripe
-        c.beginPath();
-        c.moveTo(h.lerp(kx, ankleX, 0.22), h.lerp(ky, ankleY, 0.22));
-        c.lineTo(h.lerp(kx, ankleX, 0.34), h.lerp(ky, ankleY, 0.34));
-        c.strokeStyle = leg.back ? 'rgba(255,255,255,0.45)' : '#FFFFFF';
-        c.lineWidth = rKnee * 1.45;
-        c.lineCap = 'butt';
-        c.stroke();
-        c.lineCap = 'round';
-
-        // Defined athletic cleat with heel counter, toe box, midsole & studs
-        c.save();
-        c.translate(leg.fx, leg.fy + 0.058);
-        const lift = h.clamp((leg.fy - 0.03) / 0.14, 0, 1);
-        c.rotate(h.clamp((leg.fx - 0.10) * 0.78, -0.52, 0.24) * lift);
-        c.beginPath();
-        c.moveTo(-0.155, -0.055);
-        c.lineTo(0.22, -0.055);
-        c.quadraticCurveTo(0.255, -0.04, 0.23, 0.018);
-        c.quadraticCurveTo(0.14, 0.065, -0.04, 0.068);
-        c.lineTo(-0.145, 0.055);
-        c.closePath();
-        c.fillStyle = '#0A0D12';
-        c.fill();
-        c.lineWidth = 0.038;
-        c.strokeStyle = ink;
-        c.stroke();
-        // Crisp white midsole + team accent flash + cleat studs
-        c.fillStyle = '#FFFFFF';
-        c.fillRect(-0.135, -0.06, 0.345, 0.024);
-        c.fillStyle = leg.back ? team.accentDark : team.accent;
-        c.beginPath();
-        c.moveTo(-0.02, -0.02);
-        c.lineTo(0.12, 0.032);
-        c.lineTo(0.06, 0.045);
-        c.lineTo(-0.05, 0.005);
-        c.closePath();
-        c.fill();
-        c.fillStyle = '#E2E8F0';
-        for (const sx of [-0.10, -0.01, 0.09, 0.17]) {
-          c.fillRect(sx, -0.082, 0.024, 0.024);
-        }
-        c.restore();
-      }
-
-      // Broad-shouldered V-taper comic torso riding on stride bob
-      c.save();
-      c.translate(0, bob);
-      const padW = (look.kind === 'line' ? 1.12 : 1.04) * bulk;
+      // Broad shoulder-pad mantle + V-taper torso
       c.beginPath();
-      c.moveTo(-0.165, 0.90);
-      c.quadraticCurveTo(-0.23, 1.12, -0.24 * padW + lean, 1.44);
-      c.quadraticCurveTo(-0.20 * padW + lean, 1.64, 0.04 + lean, 1.66);
-      c.quadraticCurveTo(0.26 * padW + lean, 1.63, 0.27 * padW + lean, 1.42);
-      c.quadraticCurveTo(0.245, 1.12, 0.155, 0.90);
+      c.moveTo(-0.19 * bulk, 0.90);
+      c.quadraticCurveTo(-0.29 * padW, 1.16, -0.34 * padW, 1.48);
+      c.quadraticCurveTo(-0.28 * padW, 1.69, 0.02, 1.71);
+      c.quadraticCurveTo(0.32 * padW, 1.69, 0.36 * padW, 1.46);
+      c.quadraticCurveTo(0.30 * padW, 1.16, 0.18 * bulk, 0.90);
       c.closePath();
       c.fillStyle = team.jersey;
       c.fill();
 
-      // Cel-shaded shadow plane + subtle comic halftone on trailing side
+      // Cel-shaded shadow plane + comic halftone + shoulder yoke stripes
       c.save();
       c.clip();
       c.fillStyle = team.jerseyDark;
       c.beginPath();
-      c.moveTo(-0.30 + lean, 1.68);
-      c.lineTo(-0.02 + lean * 0.6, 1.68);
-      c.quadraticCurveTo(-0.08 + lean * 0.3, 1.25, -0.04, 0.88);
-      c.lineTo(-0.30, 0.88);
+      c.moveTo(-0.42 * padW, 1.74);
+      c.lineTo(-0.02, 1.74);
+      c.quadraticCurveTo(-0.10, 1.28, -0.05, 0.88);
+      c.lineTo(-0.42 * padW, 0.88);
       c.closePath();
       c.fill();
 
@@ -4454,72 +4312,82 @@
         c.save();
         c.scale(1 / (s * dir), -1 / s);
         c.fillStyle = ht;
-        c.fillRect(-s * 0.35, -s * 1.72, s * 0.36, s * 0.88);
+        c.fillRect(-s * 0.45, -s * 1.78, s * 0.42, s * 0.92);
         c.restore();
       }
 
       // Bold shoulder-pad yoke stripe
       c.beginPath();
-      c.moveTo(-0.23 * padW + lean, 1.48);
-      c.quadraticCurveTo(0.04 + lean, 1.65, 0.27 * padW + lean, 1.48);
+      c.moveTo(-0.34 * padW, 1.50);
+      c.quadraticCurveTo(0.02, 1.68, 0.36 * padW, 1.50);
       c.strokeStyle = team.accent;
-      c.lineWidth = 0.075;
+      c.lineWidth = 0.088;
       c.stroke();
 
-      // Waistband belt
+      // Belt / waistband
       c.fillStyle = '#0A0D12';
-      c.fillRect(-0.22, 0.90, 0.44, 0.065);
+      c.fillRect(-0.28 * padW, 0.90, 0.56 * padW, 0.072);
       c.restore();
 
-      // Crisp dark ink outline around torso
-      c.lineWidth = 0.064;
+      c.lineWidth = 0.068;
       c.strokeStyle = ink;
       c.stroke();
 
-      // Bold comic block jersey number (upright in screen space)
+      // Bold comic block jersey number
       c.save();
-      c.translate(0.04 + lean, 1.24);
+      c.translate(0.03, 1.26);
       c.scale(dir, -1);
-      c.font = '900 0.39px "Arial Black", "Arial Narrow", Arial, sans-serif';
+      c.font = '900 0.42px "Arial Black", "Arial Narrow", Arial, sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.lineJoin = 'round';
-      c.lineWidth = 0.085;
+      c.lineWidth = 0.09;
       c.strokeStyle = ink;
       c.strokeText(String(p.number || ''), 0, 0);
       c.fillStyle = team.number;
       c.fillText(String(p.number || ''), 0, 0);
       c.restore();
 
-      // Hanging towel tucked into rear waistband
-      if (look.towel) {
-        c.save();
-        c.translate(-0.16, 0.88);
-        c.rotate(-0.14 + Math.sin(phase) * 0.07);
-        h.rr(c, -0.075, -0.28, 0.15, 0.30, 0.04);
-        c.fillStyle = '#FFFFFF';
-        c.fill();
-        c.lineWidth = 0.044;
-        c.strokeStyle = ink;
-        c.stroke();
-        c.restore();
-      }
-
-      // Heroic comic helmet with cel shading, visor glare & bold multi-bar facemask
-      const hx = 0.075 + lean * 1.18;
-      const hy = 1.84;
-      const hr = 0.222 * (look.kind === 'line' ? 1.08 : 1.0);
-
-      // Collar / neck roll
+      // Integrated athletic forearm/gauntlet silhouette (tucked or reaching, never a stick)
+      const isReaching = pose === 'reach' || !!p.reachBall || !!p.handTarget;
+      const armReachX = isReaching ? 0.52 : (pose === 'carry' ? 0.34 : 0.30 + 0.08 * stride);
+      const armReachY = isReaching ? 1.44 : (pose === 'down' ? 1.02 : 1.20);
       c.beginPath();
-      c.ellipse(0.02 + lean, 1.64, 0.21, 0.078, 0, 0, TAU);
-      c.fillStyle = team.jerseyDark;
+      c.moveTo(0.16 * padW, 1.44);
+      c.quadraticCurveTo(0.32 * padW, 1.30, armReachX, armReachY);
+      c.lineTo(armReachX - 0.04, armReachY - 0.13);
+      c.quadraticCurveTo(0.24 * padW, 1.16, 0.10 * padW, 1.24);
+      c.closePath();
+      c.fillStyle = look.longSleeves ? team.jersey : look.skin;
+      c.fill();
+      c.lineWidth = 0.05;
+      c.strokeStyle = ink;
+      c.stroke();
+
+      // Bold gloved hand
+      c.beginPath();
+      c.arc(armReachX, armReachY - 0.05, 0.095 * bulk, 0, TAU);
+      c.fillStyle = team.accent;
+      c.fill();
+      c.lineWidth = 0.046;
+      c.strokeStyle = ink;
+      c.stroke();
+
+      // Solid heroic helmet firmly seated into the shoulder-pad collar
+      const hx = 0.06;
+      const hy = 1.84;
+      const hr = 0.245 * (look.kind === 'line' ? 1.06 : 1.0);
+
+      // Seated collar roll
+      c.beginPath();
+      c.ellipse(0.02, 1.66, 0.25, 0.09, 0, 0, TAU);
+      c.fillStyle = '#0A0D12';
       c.fill();
       c.lineWidth = 0.048;
       c.strokeStyle = ink;
       c.stroke();
 
-      // Helmet shell
+      // Solid helmet shell
       c.beginPath();
       c.arc(hx, hy, hr, 0, TAU);
       c.fillStyle = team.helmet[1];
@@ -4529,18 +4397,18 @@
       c.beginPath();
       c.arc(hx, hy, hr - 0.01, 0, TAU);
       c.clip();
-      // Hard cel shadow on rear/bottom of helmet
+      // Hard cel shadow on rear/bottom
       c.fillStyle = team.helmet[2];
       c.beginPath();
       c.arc(hx - hr * 0.28, hy - hr * 0.28, hr * 1.02, 0, TAU);
       c.fill();
       // Crown stripe
       c.fillStyle = team.accent;
-      c.fillRect(hx - hr, hy + hr * 0.42, hr * 2, hr * 0.38);
+      c.fillRect(hx - hr, hy + hr * 0.42, hr * 2, hr * 0.36);
       c.fillStyle = ink;
       c.fillRect(hx - hr, hy + hr * 0.40, hr * 2, hr * 0.055);
-      // Crisp comic gloss highlight crescent
-      c.strokeStyle = 'rgba(255,255,255,0.78)';
+      // Gloss crescent
+      c.strokeStyle = 'rgba(255,255,255,0.82)';
       c.lineWidth = hr * 0.18;
       c.lineCap = 'round';
       c.beginPath();
@@ -4548,71 +4416,83 @@
       c.stroke();
       c.restore();
 
-      // Helmet ink outline
       c.beginPath();
       c.arc(hx, hy, hr, 0, TAU);
-      c.lineWidth = 0.056;
+      c.lineWidth = 0.06;
       c.strokeStyle = ink;
       c.stroke();
 
-      // Earhole
-      c.beginPath();
-      c.arc(hx - hr * 0.14, hy - hr * 0.06, hr * 0.17, 0, TAU);
-      c.fillStyle = ink;
-      c.fill();
-      c.lineWidth = 0.028;
-      c.strokeStyle = 'rgba(255,255,255,0.35)';
-      c.stroke();
-
-      // Dark visor + crisp diagonal comic glare slash (subtle on all, bolder if look.visor)
+      // Dark tinted visor + comic glare slash
       c.save();
       c.beginPath();
-      c.moveTo(hx + hr * 0.50, hy + hr * 0.34);
-      c.quadraticCurveTo(hx + hr * 1.02, hy + hr * 0.06, hx + hr * 0.58, hy - hr * 0.28);
-      c.strokeStyle = look.visor ? '#090E16' : 'rgba(10,14,20,0.72)';
-      c.lineWidth = hr * (look.visor ? 0.26 : 0.18);
+      c.moveTo(hx + hr * 0.46, hy + hr * 0.34);
+      c.quadraticCurveTo(hx + hr * 1.02, hy + hr * 0.04, hx + hr * 0.56, hy - hr * 0.28);
+      c.strokeStyle = '#090E16';
+      c.lineWidth = hr * 0.26;
       c.lineCap = 'round';
       c.stroke();
-      // Subtle visor glare slash
       c.beginPath();
-      c.moveTo(hx + hr * 0.62, hy + hr * 0.22);
+      c.moveTo(hx + hr * 0.60, hy + hr * 0.22);
       c.lineTo(hx + hr * 0.80, hy + hr * 0.02);
-      c.strokeStyle = 'rgba(255,255,255,0.78)';
-      c.lineWidth = hr * 0.075;
+      c.strokeStyle = 'rgba(255,255,255,0.82)';
+      c.lineWidth = hr * 0.08;
       c.stroke();
       c.restore();
 
-      // Distinct 80s/90s multi-bar cage facemask with dark ink backing
+      // Thick integrated cage facemask
       const cage = () => {
         c.beginPath();
-        c.moveTo(hx + hr * 0.50, hy + hr * 0.60);
-        c.quadraticCurveTo(hx + hr * 1.62, hy + hr * 0.44, hx + hr * 1.48, hy - hr * 0.16);
-        c.quadraticCurveTo(hx + hr * 1.38, hy - hr * 0.66, hx + hr * 0.52, hy - hr * 0.58);
-        c.moveTo(hx + hr * 0.68, hy + hr * 0.18); c.lineTo(hx + hr * 1.54, hy + hr * 0.18);
-        c.moveTo(hx + hr * 0.78, hy - hr * 0.18); c.lineTo(hx + hr * 1.48, hy - hr * 0.18);
-        c.moveTo(hx + hr * 1.12, hy + hr * 0.46); c.lineTo(hx + hr * 1.06, hy - hr * 0.52);
+        c.moveTo(hx + hr * 0.48, hy + hr * 0.58);
+        c.quadraticCurveTo(hx + hr * 1.56, hy + hr * 0.42, hx + hr * 1.44, hy - hr * 0.16);
+        c.quadraticCurveTo(hx + hr * 1.34, hy - hr * 0.64, hx + hr * 0.50, hy - hr * 0.56);
+        c.moveTo(hx + hr * 0.66, hy + hr * 0.16); c.lineTo(hx + hr * 1.48, hy + hr * 0.16);
+        c.moveTo(hx + hr * 0.76, hy - hr * 0.18); c.lineTo(hx + hr * 1.42, hy - hr * 0.18);
+        c.moveTo(hx + hr * 1.08, hy + hr * 0.44); c.lineTo(hx + hr * 1.04, hy - hr * 0.50);
       };
-      cage(); c.strokeStyle = ink; c.lineWidth = 0.088; c.stroke();
-      cage(); c.strokeStyle = '#E2E8F0'; c.lineWidth = 0.036; c.stroke();
+      cage(); c.strokeStyle = ink; c.lineWidth = 0.092; c.stroke();
+      cage(); c.strokeStyle = '#E2E8F0'; c.lineWidth = 0.038; c.stroke();
 
-      // Near arm in front of torso
-      drawArm(targets[1]);
       c.restore();
       c.restore();
     }
 
-    function drawComicBall(c, ball, h) {
+    function drawComicBall(c, ball, h, sample) {
       const z = ball.z || 0;
       const p = h.proj(ball.x, ball.y, z);
       if (!p) return;
       const s = p.s;
       const rx = 0.27 * s, ry = 0.17 * s;
+
+      // Detect proximity to sideline, goal line, or defender for phone-zoom readability
+      const nearSideline = ball.y >= 51.0 || ball.y <= 2.3;
+      const nearGoalLine = Math.abs(ball.x - 100) <= 1.8;
+      let nearDefender = false;
+      if (sample && Array.isArray(sample.players)) {
+        for (let i = 0; i < sample.players.length; i++) {
+          const pl = sample.players[i];
+          if (pl.team === 'away' && Math.hypot(pl.x - ball.x, pl.y - ball.y) <= 1.45) {
+            nearDefender = true;
+            break;
+          }
+        }
+      }
+      const boostRim = nearSideline || nearGoalLine || nearDefender;
+
       c.save();
       c.translate(p.x, p.y);
       c.rotate(ball.rot || 0);
 
+      // Subtle highlight pass when close to sideline, goal line, or defender
+      if (boostRim) {
+        const glowPad = Math.max(3.6, 0.105 * s);
+        c.beginPath();
+        c.ellipse(0, 0, rx + glowPad, ry + glowPad, 0, 0, TAU);
+        c.fillStyle = 'rgba(250, 204, 21, 0.34)';
+        c.fill();
+      }
+
       // Crisp dark ink rim/halo so possession and tip/catch moments pop unmistakably
-      const halo = Math.max(2.2, 0.068 * s);
+      const halo = Math.max(boostRim ? 2.6 : 2.1, (boostRim ? 0.082 : 0.068) * s);
       c.beginPath();
       c.ellipse(0, 0, rx + halo, ry + halo, 0, 0, TAU);
       c.fillStyle = '#06080B';
@@ -4628,12 +4508,10 @@
       c.beginPath();
       c.ellipse(0, 0, Math.max(1, rx - 0.8), Math.max(1, ry - 0.8), 0, 0, TAU);
       c.clip();
-      // Cel-shaded lower half
       c.fillStyle = '#8A380C';
       c.beginPath();
       c.ellipse(rx * 0.08, ry * 0.42, rx * 1.05, ry * 0.88, 0, 0, TAU);
       c.fill();
-      // Bold white end stripes
       c.strokeStyle = '#FFFFFF';
       c.lineWidth = Math.max(1.8, 0.075 * s);
       c.lineCap = 'round';
@@ -4643,14 +4521,12 @@
       c.stroke();
       c.restore();
 
-      // Crisp ink outline
       c.beginPath();
       c.ellipse(0, 0, rx, ry, 0, 0, TAU);
       c.lineWidth = Math.max(1.5, 0.055 * s);
       c.strokeStyle = '#06080B';
       c.stroke();
 
-      // Bold white laces
       c.strokeStyle = '#FFFFFF';
       c.lineCap = 'round';
       c.lineWidth = Math.max(1.4, 0.046 * s);
@@ -4661,8 +4537,7 @@
       }
       c.stroke();
 
-      // Sharp comic leather specular highlight
-      c.strokeStyle = 'rgba(255,255,255,0.58)';
+      c.strokeStyle = boostRim ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.58)';
       c.lineWidth = Math.max(1.2, 0.045 * s);
       c.beginPath();
       c.ellipse(0, 0, rx * 0.72, ry * 0.64, 0, Math.PI * 1.08, Math.PI * 1.54);
@@ -4670,16 +4545,170 @@
       c.restore();
     }
 
-    sheets['comic-broadcast'] = {
-      drawPlayer: drawComicPlayer,
+    // -------------------------------------------------------------------------
+    // Pre-cut transparent PNG sprite frame cache & deterministic pose mapper
+    // -------------------------------------------------------------------------
+    const POSE_KEYS = ['run', 'cut', 'dive', 'reach', 'tackle', 'recovery'];
+    const spriteCache = Object.create(null);
+
+    function preloadPrecutSprites() {
+      if (typeof Image === 'undefined') return;
+      for (const team of ['home', 'away']) {
+        for (const poseKey of POSE_KEYS) {
+          const key = `${team}-${poseKey}`;
+          const img = new Image();
+          img.decoding = 'async';
+          img.src = `assets/sprites/${key}.png`;
+          spriteCache[key] = img;
+        }
+      }
+    }
+    preloadPrecutSprites();
+
+    // Deterministic mapping from play timeline/scrub state -> poseKey
+    function resolvePoseKey(p, sample) {
+      if (p.poseKey && POSE_KEYS.includes(p.poseKey)) return p.poseKey;
+      const armPose = p.armPose || 'run';
+      const isDefense = p.team === 'away';
+      const hop = p.hop || 0;
+      const planted = !!(p.feet && p.feet.length) || !!p.kneeDown;
+
+      if (p.kneeDown || armPose === 'down') {
+        return isDefense ? 'tackle' : 'dive';
+      }
+      if (armPose === 'reach' || p.reachBall || p.handTarget) {
+        if (sample && sample.ball && (sample.ball.z || 0) < 0.35) return 'recovery';
+        return 'reach';
+      }
+      if (armPose === 'brace') {
+        return isDefense ? 'tackle' : 'cut';
+      }
+      if (hop > 0.22) {
+        return 'dive';
+      }
+      if (planted) {
+        return 'recovery';
+      }
+      if (armPose === 'carry') {
+        const u = (((p.stride ?? 0) / TAU) % 1 + 1) % 1;
+        return u > 0.48 ? 'cut' : 'run';
+      }
+      return 'run';
+    }
+
+    // Clean sprite-based player renderer hook:
+    // accepts { team, poseKey, flipX, x, y, scale, shadowAlpha }
+    function drawSpritePlayer(c, opts) {
+      const team = opts.team === 'away' ? 'away' : 'home';
+      const poseKey = POSE_KEYS.includes(opts.poseKey) ? opts.poseKey : 'run';
+      const img = spriteCache[`${team}-${poseKey}`];
+      const scale = opts.scale || 1;
+      const x = opts.x;
+      const y = opts.y;
+      const shadowAlpha = opts.shadowAlpha ?? 0.42;
+
+      // Grounded oval shadow beneath the feet before drawing the player sprite
+      c.save();
+      c.fillStyle = `rgba(4, 7, 10, ${shadowAlpha})`;
+      const shRx = (poseKey === 'dive' ? 0.62 : 0.40) * scale;
+      const shRy = 0.13 * scale;
+      c.beginPath();
+      c.ellipse(x, y + 0.02 * scale, shRx, shRy, 0, 0, TAU);
+      c.fill();
+      c.restore();
+
+      if (!img || !img.complete || !img.naturalWidth) {
+        return false;
+      }
+
+      const targetH = (poseKey === 'dive' ? 1.48 : 2.18) * scale;
+      const aspect = img.naturalWidth / img.naturalHeight;
+      const drawW = targetH * aspect;
+      const drawH = targetH;
+
+      c.save();
+      c.translate(x, y);
+      if (opts.flipX) c.scale(-1, 1);
+      c.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+      c.restore();
+      return true;
+    }
+
+    // Drop-in pre-rendered sprite-sheet adapter:
+    // window.UnderReviewSprites.registerSpriteSheet('retro-png', { image, cols: 8, rows: 2, heightYards: 2.15 })
+    function registerSpriteSheet(name, cfg) {
+      if (!name || !cfg || !cfg.image) return;
+      const cols = Math.max(1, cfg.cols || 1);
+      const rows = Math.max(1, cfg.rows || 1);
+      const heightYards = cfg.heightYards || 2.15;
+      sheets[name] = {
+        drawPlayer(c, p, sample, h) {
+          const img = cfg.image;
+          if (!img || !img.complete || !img.naturalWidth) {
+            drawComicPortraitPlayer(c, p, sample, h);
+            return;
+          }
+          const anchor = h.proj(p.x, p.y, 0);
+          if (!anchor) return;
+          const s = anchor.s;
+          const dir = Math.cos(p.facing || 0) < -0.18 ? -1 : 1;
+          const u = (((p.stride ?? 0) / TAU) % 1 + 1) % 1;
+          const col = Math.floor(u * cols) % cols;
+          const row = p.team === 'away' && rows > 1 ? 1 : 0;
+          const fw = img.naturalWidth / cols;
+          const fh = img.naturalHeight / rows;
+          const drawH = heightYards * s;
+          const drawW = drawH * (fw / fh);
+          c.save();
+          c.translate(anchor.x, anchor.y - (p.hop || 0) * s);
+          c.scale(dir, 1);
+          c.drawImage(img, col * fw, row * fh, fw, fh, -drawW / 2, -drawH, drawW, drawH);
+          c.restore();
+        },
+        drawBall: drawComicBall
+      };
+    }
+
+    sheets['precut-sprites'] = {
+      drawPlayer(c, p, sample, h) {
+        const anchor = h.proj(p.x, p.y, 0);
+        if (!anchor) return;
+        const s = anchor.s;
+        const hop = p.hop || 0;
+        const flipX = Math.cos(p.facing || 0) < -0.18;
+        const poseKey = resolvePoseKey(p, sample);
+        const shadowAlpha = h.clamp(0.45 - hop * 0.22, 0.14, 0.45);
+        const drawn = drawSpritePlayer(c, {
+          team: p.team === 'away' ? 'away' : 'home',
+          poseKey,
+          flipX,
+          x: anchor.x,
+          y: anchor.y - hop * s,
+          scale: s,
+          shadowAlpha
+        });
+        if (!drawn) {
+          drawComicPortraitPlayer(c, p, sample, h);
+        }
+      },
       drawBall: drawComicBall
     };
+
+    sheets['comic-portrait'] = {
+      drawPlayer: drawComicPortraitPlayer,
+      drawBall: drawComicBall
+    };
+
+    activeName = 'precut-sprites';
 
     const api = {
       register(name, sheet) {
         if (!name || !sheet) return;
         sheets[name] = sheet;
       },
+      registerSpriteSheet,
+      drawSpritePlayer,
+      resolvePoseKey,
       use(name) {
         if (sheets[name]) activeName = name;
         return activeName;
@@ -4691,15 +4720,15 @@
         return Object.keys(sheets);
       },
       drawPlayer(c, p, sample, helpers) {
-        const sheet = sheets[activeName] || sheets['comic-broadcast'];
+        const sheet = sheets[activeName] || sheets['precut-sprites'];
         if (sheet && typeof sheet.drawPlayer === 'function') {
           sheet.drawPlayer(c, p, sample, helpers);
         }
       },
-      drawBall(c, ball, helpers) {
-        const sheet = sheets[activeName] || sheets['comic-broadcast'];
+      drawBall(c, ball, helpers, sample) {
+        const sheet = sheets[activeName] || sheets['precut-sprites'];
         if (sheet && typeof sheet.drawBall === 'function') {
-          sheet.drawBall(c, ball, helpers);
+          sheet.drawBall(c, ball, helpers, sample);
         }
       }
     };
@@ -4712,13 +4741,13 @@
 
   const spriteHelpers = { proj, playerLook, runBob, runFoot, lerp, clamp, rr, TEAM };
 
-  // Upright sideline player sprite delegated to active SpriteRenderer sheet.
+  // All on-field players route through the single swappable character renderer.
   function drawPlayer(c, p, sample) {
     SpriteRenderer.drawPlayer(c, p, sample, spriteHelpers);
   }
 
-  function drawBall(c, ball) {
-    SpriteRenderer.drawBall(c, ball, spriteHelpers);
+  function drawBall(c, ball, sample) {
+    SpriteRenderer.drawBall(c, ball, spriteHelpers, sample);
   }
 
   // Dashed drop line from the ball to its spot on the turf, so the air under
@@ -4864,7 +4893,7 @@
     drawBallPath(c, frame);
     drawBallHeightLine(c, sample.ball);
     drawParticles(c, sample.particles);
-    drawBall(c, sample.ball);
+    drawBall(c, sample.ball, sample);
   }
 
   // ===========================================================================

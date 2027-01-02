@@ -784,7 +784,7 @@
           marks.push({ x: K.x + 0.03, y: K.y + 0.32, rx: 0.46, ry: 0.28, rot: 0.45, strength: 1 });
           marks.push({ x: K.x - 0.42, y: K.y + 0.34, rx: 0.2, ry: 0.34, rot: 0.2, strength: 0.8 });
         }
-        return { players: [mike, edge, carrier], ball, particles, marks };
+        return { players: [edge, carrier], ball, particles, marks };
       }
 
       return {
@@ -3194,7 +3194,8 @@
     state.current = state.plays[index];
     PlayManifestLoader.bindPlay(state.current);
     state.scenario = SCENARIOS[state.current.type].build(state.current);
-    state.quarterSeconds = Math.max(0, 42 - index * 3);
+    const Q4_CLOCKS = [42, 35, 24, 18, 12, 9, 6, 4, 2, 1];
+    state.quarterSeconds = Q4_CLOCKS[index % Q4_CLOCKS.length];
     state.clockMax = clockMaxFor(state.heat);
     state.clock = state.clockMax;
     state.liveTime = 0;
@@ -4717,8 +4718,27 @@
       return 'run';
     }
 
+    // Per-player pose crossfade state (smooth ~110ms blend between pose swaps)
+    const poseBlend = Object.create(null);
+
+    function drawSinglePose(c, img, poseKey, x, y, scale, flipX, alpha) {
+      if (!img || !img.complete || !img.naturalWidth) return false;
+      const targetH = (poseKey === 'dive' ? 1.48 : 2.18) * scale;
+      const aspect = img.naturalWidth / img.naturalHeight;
+      const drawW = targetH * aspect;
+      const drawH = targetH;
+
+      c.save();
+      if (alpha < 0.999) c.globalAlpha *= alpha;
+      c.translate(x, y);
+      if (flipX) c.scale(-1, 1);
+      c.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+      c.restore();
+      return true;
+    }
+
     // Clean sprite-based player renderer hook:
-    // accepts { team, poseKey, flipX, x, y, scale, shadowAlpha }
+    // accepts { team, poseKey, flipX, x, y, scale, shadowAlpha, id }
     function drawSpritePlayer(c, opts) {
       const team = opts.team === 'away' ? 'away' : 'home';
       const poseKey = POSE_KEYS.includes(opts.poseKey) ? opts.poseKey : 'run';
@@ -4742,16 +4762,25 @@
         return false;
       }
 
-      const targetH = (poseKey === 'dive' ? 1.48 : 2.18) * scale;
-      const aspect = img.naturalWidth / img.naturalHeight;
-      const drawW = targetH * aspect;
-      const drawH = targetH;
+      // Smooth 110ms crossfade between poses
+      const pid = opts.id || `${team}-${opts.flipX ? 'L' : 'R'}`;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      let st = poseBlend[pid];
+      if (!st) {
+        st = { cur: poseKey, prev: null, changedAt: now };
+        poseBlend[pid] = st;
+      } else if (st.cur !== poseKey) {
+        st.prev = st.cur;
+        st.cur = poseKey;
+        st.changedAt = now;
+      }
 
-      c.save();
-      c.translate(x, y);
-      if (opts.flipX) c.scale(-1, 1);
-      c.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
-      c.restore();
+      const blendT = Math.min(1, (now - st.changedAt) / 110);
+      if (st.prev && blendT < 1) {
+        const prevImg = spriteCache[`${team}-${st.prev}`];
+        drawSinglePose(c, prevImg, st.prev, x, y, scale, opts.flipX, 1 - blendT);
+      }
+      drawSinglePose(c, img, poseKey, x, y, scale, opts.flipX, blendT);
       return true;
     }
 
@@ -4800,6 +4829,7 @@
         const poseKey = resolvePoseKey(p, sample);
         const shadowAlpha = h.clamp(0.45 - hop * 0.22, 0.14, 0.45);
         const drawn = drawSpritePlayer(c, {
+          id: p.id || `${p.team}-${p.number || ''}`,
           team: p.team === 'away' ? 'away' : 'home',
           poseKey,
           flipX,
@@ -5066,25 +5096,44 @@
     return true;
   }
 
+  function spriteAlreadyHoldsBall(sample) {
+    if (SpriteRenderer.active !== 'precut-sprites' || !sample || !sample.ball) return false;
+    const b = sample.ball;
+    const players = sample.players || [];
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (p.team === 'home') {
+        const dist = Math.hypot((p.x || 0) - (b.x || 0), (p.y || 0) - (b.y || 0));
+        if (dist <= 1.75) return true;
+      }
+    }
+    return false;
+  }
+
   function drawWorld(c, W, H, frame, time) {
     // Swap renderer for manifest-backed plays with loaded WebP frames
     if (drawManifestFrames(c, W, H, frame)) return;
 
     const sample = frame.sample;
+    const hideProceduralBall = spriteAlreadyHoldsBall(sample);
+    const showContactRings = state.phase === 'replay' || state.phase === 'resolved';
+
     drawField(c, W, H);
     const cam = sideCam;
     const players = sample.players.slice();
     if (cam) players.sort((a, b) => viewDepth(cam, b) - viewDepth(cam, a));
     else players.sort((a, b) => a.y - b.y);
     for (const p of players) drawPlayerShadow(c, p);
-    drawBallShadow(c, sample.ball);
-    drawMarks(c, sample.marks);
+    if (!hideProceduralBall) drawBallShadow(c, sample.ball);
+    if (showContactRings) drawMarks(c, sample.marks);
     for (const p of players) drawPlayer(c, p, sample);
     drawFx(c, sample.fx);
-    drawBallPath(c, frame);
-    drawBallHeightLine(c, sample.ball);
+    if (!hideProceduralBall) {
+      drawBallPath(c, frame);
+      drawBallHeightLine(c, sample.ball);
+    }
     drawParticles(c, sample.particles);
-    drawBall(c, sample.ball, sample);
+    if (!hideProceduralBall) drawBall(c, sample.ball, sample);
   }
 
   // ===========================================================================

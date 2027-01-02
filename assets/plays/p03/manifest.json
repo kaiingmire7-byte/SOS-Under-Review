@@ -1,0 +1,47 @@
+{
+  "id": "play_03_sideline_recovery",
+  "mode": "career",
+  "playType": "SIDELINE RECOVERY",
+  "clock": "Q4 0:36",
+  "venue": {
+    "preset": "night_open_stadium",
+    "weather": "clear",
+    "turfContrast": "high"
+  },
+  "teams": {
+    "offense": {
+      "name": "HOME",
+      "primary": "#FFFFFF",
+      "secondary": "#EA580C",
+      "helmet": "#EA580C"
+    },
+    "defense": {
+      "name": "AWAY",
+      "primary": "#991B1B",
+      "secondary": "#FACC15",
+      "helmet": "#991B1B"
+    }
+  },
+  "rulings": {
+    "a": { "id": "turnover", "label": "TURNOVER" },
+    "b": { "id": "oob", "label": "OUT OF BOUNDS" },
+    "correctId": "oob",
+    "proofFrameIndex": 2,
+    "proofNote": "Defender #24's trailing foot contacts the white sideline chalk during possession."
+  },
+  "camera": {
+    "defaultAngle": "SIDELINE",
+    "availableAngles": ["SIDELINE", "OVERHEAD"],
+    "zoomHotspot": { "x": 0.78, "y": 0.72, "radius": 0.14 }
+  },
+  "frames": [
+    { "t": 0.0, "src": "assets/plays/p03/f1.webp", "label": "THE FUMBLE" },
+    { "t": 0.5, "src": "assets/plays/p03/f2.webp", "label": "THE SCRAMBLE" },
+    { "t": 1.0, "src": "assets/plays/p03/f3.webp", "label": "SIDELINE PROOF" }
+  ],
+  "scoring": {
+    "basePoints": 500,
+    "replayPenalty": 150,
+    "heatGainOnMiss": 22
+  }
+}

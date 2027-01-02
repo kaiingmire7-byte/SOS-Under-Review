@@ -2804,7 +2804,9 @@
       el.contextPill.textContent = `REAL GAME · CALL ${Math.min(state.playIndex + 1, n)}/${n}`;
       return;
     }
-    el.contextPill.textContent = `PLAY ${state.playIndex + 1}/${n || 10} · Q4 ${formatClock(state.quarterSeconds)}`;
+    const manifestClock = state.current && state.current.manifest && state.current.manifest.clock;
+    const clockText = manifestClock || `Q4 ${formatClock(state.quarterSeconds)}`;
+    el.contextPill.textContent = `PLAY ${state.playIndex + 1}/${n || 10} · ${clockText}`;
   }
 
   function updateVerdictLabels() {
@@ -2842,6 +2844,12 @@
   }
 
   function updateCamPill() {
+    const m = state.current && state.current.manifest;
+    if (m && m.camera && Array.isArray(m.camera.availableAngles) && m.camera.availableAngles.length) {
+      const idx = state.cameraMode % m.camera.availableAngles.length;
+      el.camLabel.textContent = `CAM ${idx + 1} · ${m.camera.availableAngles[idx]}`;
+      return;
+    }
     if (!state.scenario) { el.camLabel.textContent = 'CAM 1 · WIDE'; return; }
     const cam = state.scenario.cameras[state.cameraMode];
     el.camLabel.textContent = `CAM ${state.cameraMode + 1} · ${cam.name}`;
@@ -3072,9 +3080,119 @@
   // ===========================================================================
   // Play flow
   // ===========================================================================
+  // ---------------------------------------------------------------------------
+  // Data-driven JSON Play Manifest Loader (plays.json)
+  // Fetches plays.json once at startup, preloads active play WebP frames, and
+  // binds rulings, clock, playType, and camera metadata while preserving
+  // fallback support for un-migrated plays.
+  // ---------------------------------------------------------------------------
+  const PlayManifestLoader = (() => {
+    let manifests = [];
+    const byId = Object.create(null);
+    const byPlayType = Object.create(null);
+    const imageCache = Object.create(null);
+    let loaded = false;
+
+    function normType(str) {
+      return String(str || '').trim().toUpperCase();
+    }
+
+    function indexAll(list) {
+      manifests = Array.isArray(list) ? list : [];
+      for (const m of manifests) {
+        if (!m || !m.id) continue;
+        byId[m.id] = m;
+        if (m.playType) byPlayType[normType(m.playType)] = m;
+      }
+      loaded = true;
+    }
+
+    function preloadFrames(manifest) {
+      if (!manifest || !Array.isArray(manifest.frames) || typeof Image === 'undefined') return;
+      for (const f of manifest.frames) {
+        if (!f || !f.src || imageCache[f.src]) continue;
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = f.src;
+        imageCache[f.src] = img;
+      }
+    }
+
+    function getFrameImage(src) {
+      if (!src) return null;
+      if (!imageCache[src] && typeof Image !== 'undefined') {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = src;
+        imageCache[src] = img;
+      }
+      return imageCache[src] || null;
+    }
+
+    function findForPlay(play) {
+      if (!play) return null;
+      if (play.manifestId && byId[play.manifestId]) return byId[play.manifestId];
+      if (play.id && byId[play.id]) return byId[play.id];
+      if (play.label && byPlayType[normType(play.label)]) return byPlayType[normType(play.label)];
+      return null;
+    }
+
+    function bindPlay(play) {
+      const m = findForPlay(play);
+      if (!m) return null;
+      play.manifest = m;
+      if (m.playType) play.label = m.playType;
+      if (m.rulings && m.rulings.a && m.rulings.b) {
+        play.verdictOptions = [m.rulings.a.label, m.rulings.b.label];
+        if (m.rulings.correctId) {
+          play.correct = m.rulings.correctId === m.rulings.a.id ? 0 : 1;
+        }
+        if (m.rulings.proofNote) {
+          play.why = m.rulings.proofNote;
+        }
+      }
+      preloadFrames(m);
+      return m;
+    }
+
+    function init() {
+      if (typeof fetch !== 'function') return Promise.resolve([]);
+      return fetch('plays.json', { cache: 'no-cache' })
+        .then(r => (r.ok ? r.json() : []))
+        .then(list => {
+          indexAll(list);
+          if (state.current && !state.current.manifest) {
+            if (bindPlay(state.current)) {
+              updateContextPill();
+              updateVerdictLabels();
+              updateCamPill();
+            }
+          }
+          return manifests;
+        })
+        .catch(() => []);
+    }
+
+    const api = {
+      init,
+      bindPlay,
+      preloadFrames,
+      getFrameImage,
+      get loaded() { return loaded; },
+      list() { return manifests.slice(); },
+      getById(id) { return byId[id] || null; }
+    };
+    if (typeof window !== 'undefined') window.UnderReviewManifests = api;
+    return api;
+  })();
+
+  // Fetch plays.json once at startup
+  PlayManifestLoader.init();
+
   function loadPlay(index) {
     state.playIndex = index;
     state.current = state.plays[index];
+    PlayManifestLoader.bindPlay(state.current);
     state.scenario = SCENARIOS[state.current.type].build(state.current);
     state.quarterSeconds = Math.max(0, 42 - index * 3);
     state.clockMax = clockMaxFor(state.heat);
@@ -3106,7 +3224,10 @@
     updateReplayUI();
     setDeck('live');
     setPhase('live');
-    flashPlayLabel(state.current.daily ? state.current.daily.callTitle : state.current.label);
+    const title = state.current.daily
+      ? state.current.daily.callTitle
+      : (state.current.manifest ? state.current.manifest.playType : state.current.label);
+    flashPlayLabel(title);
   }
 
   function startShift(mode = 'daily') {
@@ -4878,7 +4999,77 @@
     return (p.x - cam.ex) * cam.fx + (p.y - cam.ey) * cam.fy - cam.ez * cam.fz;
   }
 
+  function drawManifestFrames(c, W, H, frame) {
+    const m = state.current && state.current.manifest;
+    if (!m || !Array.isArray(m.frames) || !m.frames.length) return false;
+
+    // Deterministic scrubber progress (0.0 -> 1.0)
+    const dur = (state.scenario && state.scenario.duration) || 2.6;
+    const progress = state.phase === 'replay'
+      ? clamp(state.replayProgress || 0, 0, 1)
+      : clamp((frame.t || 0) / dur, 0, 1);
+
+    // Pick deterministic frame closest to progress
+    let best = m.frames[0];
+    let bestDist = Math.abs((best.t ?? 0) - progress);
+    for (let i = 1; i < m.frames.length; i++) {
+      const f = m.frames[i];
+      const d = Math.abs((f.t ?? (i / Math.max(1, m.frames.length - 1))) - progress);
+      if (d < bestDist) {
+        best = f;
+        bestDist = d;
+      }
+    }
+
+    const img = PlayManifestLoader.getFrameImage(best.src);
+    if (!img || !img.complete || !img.naturalWidth) return false;
+
+    // Cover-fit WebP frame into viewport, honoring Replay Assist 2x zoom & zoomHotspot
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const coverScale = Math.max(W / iw, H / ih);
+    const zoom = (state.phase === 'replay' && state.zoom2x) ? 1.85 : 1.0;
+    const drawW = iw * coverScale * zoom;
+    const drawH = ih * coverScale * zoom;
+
+    let focusX = 0.5, focusY = 0.5;
+    if (zoom > 1 && m.camera && m.camera.zoomHotspot) {
+      focusX = clamp(m.camera.zoomHotspot.x, 0.15, 0.85);
+      focusY = clamp(m.camera.zoomHotspot.y, 0.15, 0.85);
+    }
+
+    const dx = W * 0.5 - drawW * focusX + (frame.shakeX || 0);
+    const dy = H * 0.5 - drawH * focusY + (frame.shakeY || 0);
+
+    c.save();
+    c.fillStyle = '#0A0B0D';
+    c.fillRect(0, 0, W, H);
+    c.drawImage(img, dx, dy, drawW, drawH);
+
+    // Subtle broadcast frame-caption pill (e.g. THE FUMBLE / THE SCRAMBLE / SIDELINE PROOF)
+    if (best.label) {
+      c.font = '800 11px ui-monospace, "SFMono-Regular", Menlo, monospace';
+      const labelText = best.label.toUpperCase();
+      const tw = c.measureText(labelText).width;
+      const px = 12, py = H - 34;
+      c.fillStyle = 'rgba(10, 11, 13, 0.82)';
+      rr(c, px, py, tw + 18, 22, 5);
+      c.fill();
+      c.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+      c.lineWidth = 1;
+      c.stroke();
+      c.fillStyle = '#FACC15';
+      c.textBaseline = 'middle';
+      c.fillText(labelText, px + 9, py + 11.5);
+    }
+    c.restore();
+    return true;
+  }
+
   function drawWorld(c, W, H, frame, time) {
+    // Swap renderer for manifest-backed plays with loaded WebP frames
+    if (drawManifestFrames(c, W, H, frame)) return;
+
     const sample = frame.sample;
     drawField(c, W, H);
     const cam = sideCam;

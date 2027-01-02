@@ -428,23 +428,23 @@ button:focus-visible, .scrubber:focus-visible { outline: 2px solid var(--orange)
 .feedback-title {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: clamp(20px, 3.3vh, 29px);
-  letter-spacing: 0.035em;
-  line-height: 1;
+  font-size: clamp(16px, 2.5vh, 23px);
+  letter-spacing: 0.03em;
+  line-height: 1.08;
   text-transform: uppercase;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .feedback[data-kind="correct"] .feedback-title { color: #79EFA4; }
 .feedback[data-kind="wrong"] .feedback-title,
 .feedback[data-kind="timeout"] .feedback-title { color: #FF7A70; }
 .feedback[data-kind="unnecessary"] .feedback-title { color: var(--amber); }
 .feedback-sub {
-  font-size: clamp(9px, 1.45vh, 11px);
+  font-size: clamp(9.5px, 1.38vh, 11px);
   font-weight: 700;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.76);
   line-height: 1.25;
+  white-space: normal;
 }
 .feedback-pts {
   font-size: clamp(21px, 3.3vh, 30px);

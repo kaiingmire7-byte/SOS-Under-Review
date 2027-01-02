@@ -4670,13 +4670,14 @@
     // -------------------------------------------------------------------------
     // Pre-cut transparent PNG sprite frame cache & deterministic pose mapper
     // -------------------------------------------------------------------------
-    const POSE_KEYS = ['run', 'cut', 'dive', 'reach', 'tackle', 'recovery'];
+    const POSE_KEYS = ['run', 'cut', 'dive', 'reach', 'tackle', 'recovery', 'pass'];
     const spriteCache = Object.create(null);
 
     function preloadPrecutSprites() {
       if (typeof Image === 'undefined') return;
       for (const team of ['home', 'away']) {
         for (const poseKey of POSE_KEYS) {
+          if (team === 'away' && poseKey === 'pass') continue;
           const key = `${team}-${poseKey}`;
           const img = new Image();
           img.decoding = 'async';
@@ -4694,6 +4695,13 @@
       const isDefense = p.team === 'away';
       const hop = p.hop || 0;
       const planted = !!(p.feet && p.feet.length) || !!p.kneeDown;
+      const playType = state.current && state.current.type;
+
+      // Distinct QB pass / arm-forward vs. strip-contact state for Play 4
+      if (!isDefense && (playType === 'stripSack' || playType === 'roughingPasser')) {
+        if (p.kneeDown || armPose === 'down' || armPose === 'brace') return 'cut';
+        return 'pass';
+      }
 
       if (p.kneeDown || armPose === 'down') {
         return isDefense ? 'tackle' : 'dive';
@@ -4738,23 +4746,24 @@
     }
 
     // Clean sprite-based player renderer hook:
-    // accepts { team, poseKey, flipX, x, y, scale, shadowAlpha, id }
+    // accepts { team, poseKey, flipX, x, y, groundY, scale, shadowAlpha, id }
     function drawSpritePlayer(c, opts) {
       const team = opts.team === 'away' ? 'away' : 'home';
       const poseKey = POSE_KEYS.includes(opts.poseKey) ? opts.poseKey : 'run';
-      const img = spriteCache[`${team}-${poseKey}`];
+      const img = spriteCache[`${team}-${poseKey}`] || spriteCache[`${team}-run`];
       const scale = opts.scale || 1;
       const x = opts.x;
       const y = opts.y;
+      const groundY = opts.groundY ?? y;
       const shadowAlpha = opts.shadowAlpha ?? 0.42;
 
-      // Grounded oval shadow beneath the feet before drawing the player sprite
+      // Grounded contact shadow tightly anchored beneath cleats / knee / diving torso
       c.save();
       c.fillStyle = `rgba(4, 7, 10, ${shadowAlpha})`;
-      const shRx = (poseKey === 'dive' ? 0.62 : 0.40) * scale;
-      const shRy = 0.13 * scale;
+      const shRx = (poseKey === 'dive' ? 0.56 : 0.34) * scale;
+      const shRy = (poseKey === 'dive' ? 0.11 : 0.088) * scale;
       c.beginPath();
-      c.ellipse(x, y + 0.02 * scale, shRx, shRy, 0, 0, TAU);
+      c.ellipse(x, groundY - 0.03 * scale, shRx, shRy, 0, 0, TAU);
       c.fill();
       c.restore();
 
@@ -4827,7 +4836,7 @@
         const hop = p.hop || 0;
         const flipX = Math.cos(p.facing || 0) < -0.18;
         const poseKey = resolvePoseKey(p, sample);
-        const shadowAlpha = h.clamp(0.45 - hop * 0.22, 0.14, 0.45);
+        const shadowAlpha = h.clamp(0.46 - hop * 0.20, 0.16, 0.46);
         const drawn = drawSpritePlayer(c, {
           id: p.id || `${p.team}-${p.number || ''}`,
           team: p.team === 'away' ? 'away' : 'home',
@@ -4835,6 +4844,7 @@
           flipX,
           x: anchor.x,
           y: anchor.y - hop * s,
+          groundY: anchor.y,
           scale: s,
           shadowAlpha
         });

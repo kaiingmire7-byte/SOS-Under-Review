@@ -1,0 +1,1914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>OFFICIAL REVIEW — Goal-Line Pylon Booth</title>
+  <style>
+    :root {
+      --obsidian: #0A0B0D;
+      --obsidian-panel: rgba(10, 11, 13, 0.86);
+      --obsidian-elevated: rgba(20, 22, 27, 0.92);
+      --white: #FFFFFF;
+      --white-muted: rgba(255, 255, 255, 0.68);
+      --border: rgba(255, 255, 255, 0.14);
+      --broadcast-red: #DC2626;
+      --gold: #FACC15;
+      --gold-dim: rgba(250, 204, 21, 0.16);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-top: env(safe-area-inset-top, 0px);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--obsidian);
+      color: var(--white);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      touch-action: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--obsidian);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Subtle broadcast vignette focusing eye on goal line & pylon */
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      background: radial-gradient(
+        ellipse at 50% 48%,
+        rgba(10, 11, 13, 0) 46%,
+        rgba(10, 11, 13, 0.36) 78%,
+        rgba(10, 11, 13, 0.78) 100%
+      );
+    }
+
+    /* Top Broadcast Bar */
+    .hud-top {
+      position: fixed;
+      top: calc(12px + var(--safe-top));
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    .review-bug {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 4px;
+      background: var(--obsidian-panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--broadcast-red);
+      border-radius: 6px;
+      padding: 6px 10px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    }
+
+    .review-bug-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .rec-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--broadcast-red);
+      box-shadow: 0 0 8px var(--broadcast-red);
+      animation: pulseRed 1.25s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes pulseRed {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.32; transform: scale(0.84); }
+    }
+
+    .review-label {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: var(--white);
+      text-transform: uppercase;
+      line-height: 1;
+    }
+
+    .timecode {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--gold);
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .top-right-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .cam-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--obsidian-panel);
+      border: 1px solid var(--border);
+      border-right: 3px solid var(--gold);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--white);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      white-space: nowrap;
+    }
+
+    .fov-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--obsidian-panel);
+      color: var(--white-muted);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .fov-btn[aria-pressed="true"] {
+      background: var(--gold-dim);
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+
+    /* Bottom Control Deck — One-handed portrait ergonomics */
+    .control-deck {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 25;
+      padding: 10px 12px calc(12px + var(--safe-bottom));
+      background: linear-gradient(
+        to top,
+        rgba(10, 11, 13, 0.96) 0%,
+        rgba(10, 11, 13, 0.84) 72%,
+        rgba(10, 11, 13, 0) 100%
+      );
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+
+    /* Camera Preset + Plane Line Row */
+    .pill-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .pill {
+      appearance: none;
+      height: 38px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--obsidian-elevated);
+      color: var(--white-muted);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 90ms ease;
+      white-space: nowrap;
+    }
+
+    .pill:active {
+      transform: scale(0.97);
+    }
+
+    .pill.active {
+      background: var(--white);
+      color: var(--obsidian);
+      border-color: var(--white);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2), 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+
+    .pill-plane {
+      padding: 0 11px;
+      border-color: rgba(250, 204, 21, 0.32);
+      color: var(--white);
+    }
+
+    .pill-plane .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.3);
+      transition: background 140ms ease, box-shadow 140ms ease;
+    }
+
+    .pill-plane[aria-pressed="true"] {
+      background: var(--gold-dim);
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+
+    .pill-plane[aria-pressed="true"] .dot {
+      background: var(--gold);
+      box-shadow: 0 0 8px var(--gold);
+    }
+
+    /* Scrubber Card */
+    .scrubber-card {
+      background: var(--obsidian-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    }
+
+    .transport-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .play-btn {
+      appearance: none;
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      border: 1px solid rgba(220, 38, 38, 0.6);
+      background: var(--broadcast-red);
+      color: var(--white);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 90ms ease, filter 120ms ease;
+    }
+
+    .play-btn:active {
+      transform: scale(0.95);
+    }
+
+    .step-btn {
+      appearance: none;
+      width: 32px;
+      height: 36px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--white);
+      font-size: 11px;
+      font-weight: 800;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .step-btn:active {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    .scrub-track-wrap {
+      position: relative;
+      flex: 1;
+      height: 42px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      touch-action: none;
+    }
+
+    /* Tactile frame ticks behind range slider */
+    .tick-rail {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      height: 16px;
+      pointer-events: none;
+      background-image:
+        repeating-linear-gradient(
+          to right,
+          rgba(255, 255, 255, 0.24) 0px,
+          rgba(255, 255, 255, 0.24) 1px,
+          transparent 1px,
+          transparent 10%
+        ),
+        repeating-linear-gradient(
+          to right,
+          rgba(255, 255, 255, 0.12) 0px,
+          rgba(255, 255, 255, 0.12) 1px,
+          transparent 1px,
+          transparent 2%
+        );
+      background-size: 100% 100%, 100% 55%;
+      background-position: left center, left center;
+      background-repeat: no-repeat;
+    }
+
+    /* Marker showing the peak plane-crossing moment */
+    .keyframe-marker {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: calc(8px + (100% - 16px) * 0.64);
+      width: 2px;
+      background: var(--gold);
+      opacity: 0.85;
+      pointer-events: none;
+      border-radius: 1px;
+    }
+
+    input[type="range"]#scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 42px;
+      margin: 0;
+      background: transparent;
+      position: relative;
+      z-index: 2;
+      cursor: pointer;
+    }
+
+    input[type="range"]#scrubber:focus {
+      outline: none;
+    }
+
+    input[type="range"]#scrubber::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    input[type="range"]#scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 28px;
+      border-radius: 4px;
+      background: var(--white);
+      border: 2px solid var(--obsidian);
+      box-shadow: 0 0 0 2px var(--gold), 0 4px 10px rgba(0, 0, 0, 0.65);
+      margin-top: -12px;
+    }
+
+    input[type="range"]#scrubber::-moz-range-track {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    input[type="range"]#scrubber::-moz-range-thumb {
+      width: 18px;
+      height: 28px;
+      border-radius: 4px;
+      background: var(--white);
+      border: 2px solid var(--obsidian);
+      box-shadow: 0 0 0 2px var(--gold), 0 4px 10px rgba(0, 0, 0, 0.65);
+    }
+
+    /* Top-right utility row (Zoom + Audio Mute) */
+    .top-right-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mute-btn {
+      appearance: none;
+      width: 28px;
+      height: 26px;
+      border: 1px solid var(--border);
+      background: var(--obsidian-panel);
+      color: var(--white);
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .mute-btn[aria-pressed="true"] {
+      color: var(--broadcast-red);
+      border-color: rgba(220, 38, 38, 0.65);
+      background: rgba(220, 38, 38, 0.14);
+    }
+
+    /* Compact Review Telemetry + Verdict Lock-In Bar */
+    .review-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--white-muted);
+    }
+
+    .review-used-tags {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .meta-chip {
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: rgba(255, 255, 255, 0.45);
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-size: 9.5px;
+      transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+    }
+
+    .meta-chip.used {
+      color: var(--gold);
+      border-color: rgba(250, 204, 21, 0.45);
+      background: var(--gold-dim);
+    }
+
+    .lock-hint {
+      font-size: 10px;
+      color: var(--gold);
+      letter-spacing: 0.07em;
+      white-space: nowrap;
+    }
+
+    .verdict-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .verdict-btn {
+      appearance: none;
+      height: 46px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.1;
+      transition: transform 90ms ease, background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    }
+
+    .verdict-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .verdict-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .verdict-sub {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      opacity: 0.85;
+      margin-top: 2px;
+    }
+
+    .verdict-td {
+      background: var(--white);
+      color: var(--obsidian);
+      border: 2px solid var(--white);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    }
+
+    .verdict-td.armed {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: var(--obsidian);
+      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35), 0 6px 20px rgba(0, 0, 0, 0.6);
+    }
+
+    .verdict-short {
+      background: var(--obsidian-elevated);
+      color: var(--white);
+      border: 2px solid var(--broadcast-red);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    }
+
+    .verdict-short.armed {
+      background: var(--broadcast-red);
+      border-color: var(--white);
+      color: var(--white);
+      box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.45), 0 6px 20px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Locked state indicator for scrubber/controls */
+    .control-deck.locked .pill-row,
+    .control-deck.locked .scrubber-card {
+      opacity: 0.52;
+      pointer-events: none;
+    }
+
+    /* TV-Style Broadcast Ruling Card (lower-middle viewport) */
+    .ruling-card {
+      position: fixed;
+      left: 50%;
+      bottom: calc(206px + var(--safe-bottom));
+      transform: translate(-50%, 14px);
+      width: min(calc(100% - 24px), 420px);
+      background: rgba(10, 11, 13, 0.94);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--gold);
+      border-radius: 10px;
+      padding: 12px 14px;
+      z-index: 30;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ruling-card.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      pointer-events: auto;
+    }
+
+    .ruling-card.overturned {
+      border-top-color: var(--broadcast-red);
+    }
+
+    .ruling-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .ruling-status {
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .ruling-card.overturned .ruling-status {
+      color: var(--broadcast-red);
+    }
+
+    .ruling-score-badge {
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: var(--gold-dim);
+      color: var(--gold);
+      border: 1px solid rgba(250, 204, 21, 0.4);
+    }
+
+    .ruling-card.overturned .ruling-score-badge {
+      background: rgba(220, 38, 38, 0.16);
+      color: #FCA5A5;
+      border-color: rgba(220, 38, 38, 0.45);
+    }
+
+    .ruling-detail {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--white);
+      letter-spacing: 0.03em;
+      margin-bottom: 8px;
+    }
+
+    .ruling-metrics {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 10px;
+      padding: 7px 9px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-size: 10.5px;
+      color: var(--white-muted);
+      margin-bottom: 10px;
+    }
+
+    .ruling-metrics strong {
+      color: var(--white);
+      font-weight: 800;
+    }
+
+    .ruling-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .ruling-action-btn {
+      appearance: none;
+      height: 34px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--white);
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .ruling-action-btn.primary {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: var(--obsidian);
+    }
+
+    @media (max-width: 420px) {
+      .pill {
+        font-size: 10px;
+        padding: 0 6px;
+        height: 36px;
+      }
+      .pill-plane {
+        padding: 0 8px;
+      }
+      .step-btn {
+        width: 28px;
+      }
+      .verdict-btn {
+        height: 44px;
+        font-size: 11px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" aria-label="Official Review 3D Replay Viewport"></div>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Top Broadcast Overlay -->
+  <header class="hud-top">
+    <div class="review-bug" role="status" aria-live="off">
+      <div class="review-bug-row">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span class="review-label">OFFICIAL REVIEW</span>
+      </div>
+      <div class="timecode" id="timecode">00:01.60 | FR 48</div>
+    </div>
+
+    <div class="top-right-stack">
+      <div class="cam-tag" id="camTag">CAM 1: PYLON</div>
+      <div class="top-right-controls">
+        <button type="button" class="fov-btn" id="fovToggle" aria-pressed="false" title="Toggle Broadcast Zoom">
+          ZOOM 1.0&times;
+        </button>
+        <button type="button" class="mute-btn" id="muteToggle" aria-pressed="false" aria-label="Mute or Unmute Audio" title="Toggle Booth Audio">
+          <svg id="muteIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- TV-Style Broadcast Ruling Card -->
+  <section class="ruling-card" id="rulingCard" role="dialog" aria-live="polite" aria-label="Official Review Ruling">
+    <div class="ruling-header">
+      <span class="ruling-status" id="rulingStatus">CALL CONFIRMED</span>
+      <span class="ruling-score-badge" id="rulingScore">100% ACC</span>
+    </div>
+    <div class="ruling-detail" id="rulingDetail">OFFICIAL RULING: TOUCHDOWN — BALL BROKE PLANE</div>
+    <div class="ruling-metrics">
+      <span id="rulingFrameLine">LOCKED FR 48 vs PROOF FR 48</span>
+      <strong id="rulingDelta">EXACT</strong>
+      <span id="rulingReviewLine">REVIEW USED: PLANE · 1 CAM</span>
+      <strong id="rulingVerdictTag">TD</strong>
+    </div>
+    <div class="ruling-actions">
+      <button type="button" class="ruling-action-btn primary" id="jumpProofBtn">JUMP TO PROOF FR</button>
+      <button type="button" class="ruling-action-btn" id="resetReviewBtn">RESET REVIEW</button>
+    </div>
+  </section>
+
+  <!-- Bottom One-Handed Control Deck -->
+  <footer class="control-deck" id="controlDeck">
+    <div class="pill-row" role="toolbar" aria-label="Camera Presets and Plane Overlay">
+      <button type="button" class="pill active" data-cam="pylon">PYLON</button>
+      <button type="button" class="pill" data-cam="overhead">OVERHEAD</button>
+      <button type="button" class="pill" data-cam="sideline">SIDELINE</button>
+      <button type="button" class="pill pill-plane" id="planeToggle" aria-pressed="true">
+        <span class="dot" aria-hidden="true"></span>
+        <span>PLANE LINE</span>
+      </button>
+    </div>
+
+    <div class="scrubber-card">
+      <div class="transport-group">
+        <button type="button" class="play-btn" id="playBtn" aria-label="Play or Pause Replay">
+          <svg id="playIcon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M4 2.5L13.5 8L4 13.5V2.5Z" />
+          </svg>
+        </button>
+        <button type="button" class="step-btn" id="stepBack" aria-label="Previous Frame">-1F</button>
+        <button type="button" class="step-btn" id="stepFwd" aria-label="Next Frame">+1F</button>
+      </div>
+
+      <div class="scrub-track-wrap">
+        <div class="tick-rail" aria-hidden="true"></div>
+        <div class="keyframe-marker" title="Goal-line plane apex" aria-hidden="true"></div>
+        <input
+          type="range"
+          id="scrubber"
+          min="0"
+          max="75"
+          step="1"
+          value="48"
+          aria-label="Replay Frame Scrubber"
+        />
+      </div>
+    </div>
+
+    <div class="review-meta-row">
+      <div class="review-used-tags" aria-label="Review tools used">
+        <span>REVIEW USED:</span>
+        <span class="meta-chip used" id="chipPlane">PLANE</span>
+        <span class="meta-chip" id="chipCams">CAMS 1/3</span>
+        <span class="meta-chip" id="chipScrub">SCRUB</span>
+      </div>
+      <span class="lock-hint" id="lockHint">TAP TO ARM</span>
+    </div>
+
+    <div class="verdict-bar" role="group" aria-label="Lock Official Verdict">
+      <button type="button" class="verdict-btn verdict-td" id="verdictTdBtn" data-verdict="TOUCHDOWN">
+        <span>TOUCHDOWN</span>
+        <span class="verdict-sub" id="tdSub">TAP TO ARM</span>
+      </button>
+      <button type="button" class="verdict-btn verdict-short" id="verdictShortBtn" data-verdict="SHORT">
+        <span>SHORT / NO TD</span>
+        <span class="verdict-sub" id="shortSub">TAP TO ARM</span>
+      </button>
+    </div>
+  </footer>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.168.0/build/three.module.js';
+
+    // =========================================================================
+    // 1. CONSTANTS & DETERMINISTIC TIMELINE
+    // =========================================================================
+    const FPS = 30;
+    const TOTAL_FRAMES = 75; // 2.50 seconds deterministic clip
+    const DURATION = TOTAL_FRAMES / FPS;
+
+    const CAMERA_PRESETS = {
+      pylon: {
+        label: 'CAM 1: PYLON',
+        pos: new THREE.Vector3(-0.02, 0.24, 3.05),
+        target: new THREE.Vector3(0.0, 0.42, -0.35),
+        fovBase: 46,
+        fovZoom: 29
+      },
+      overhead: {
+        label: 'CAM 2: OVERHEAD',
+        pos: new THREE.Vector3(-0.12, 6.2, 0.45),
+        target: new THREE.Vector3(-0.05, 0.15, 0.35),
+        fovBase: 36,
+        fovZoom: 23
+      },
+      sideline: {
+        label: 'CAM 3: SIDELINE',
+        pos: new THREE.Vector3(-1.35, 0.72, 2.78),
+        target: new THREE.Vector3(-0.12, 0.44, 0.32),
+        fovBase: 34,
+        fovZoom: 22
+      }
+    };
+
+    // =========================================================================
+    // 2. RENDERER, SCENE, NIGHT-SKY GRADIENT & ATMOSPHERIC FOG
+    // =========================================================================
+    const stage = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+
+    // Subtle vertical night-sky gradient (#0A0B0D horizon -> dark charcoal zenith)
+    function createNightSkyTexture() {
+      const c = document.createElement('canvas');
+      c.width = 2;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0.0, '#1B202B');
+      grad.addColorStop(0.45, '#12151C');
+      grad.addColorStop(0.75, '#0C0D11');
+      grad.addColorStop(1.0, '#0A0B0D');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 2, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    scene.background = createNightSkyTexture();
+    scene.fog = new THREE.FogExp2(0x0A0B0D, 0.042);
+
+    const camera = new THREE.PerspectiveCamera(
+      CAMERA_PRESETS.pylon.fovBase,
+      window.innerWidth / window.innerHeight,
+      0.08,
+      60
+    );
+
+    // =========================================================================
+    // 3. STADIUM LIGHTING RIG (NIGHT-GAME BROADCAST)
+    // =========================================================================
+    // Low ambient fill so shadows remain deep and grounded
+    const hemiLight = new THREE.HemisphereLight(0x9FB4D6, 0x101912, 0.36);
+    scene.add(hemiLight);
+
+    // Primary high-intensity stadium floodlight casting crisp 1024x1024 PCFSoftShadowMap shadows
+    const floodlight = new THREE.DirectionalLight(0xFFF9F0, 2.75);
+    floodlight.position.set(-4.5, 9.5, 5.2);
+    floodlight.castShadow = true;
+    floodlight.shadow.mapSize.set(1024, 1024);
+    floodlight.shadow.camera.near = 2.0;
+    floodlight.shadow.camera.far = 24.0;
+    const d = 4.6;
+    floodlight.shadow.camera.left = -d;
+    floodlight.shadow.camera.right = d;
+    floodlight.shadow.camera.top = d;
+    floodlight.shadow.camera.bottom = -d;
+    floodlight.shadow.bias = -0.0005;
+    floodlight.shadow.normalBias = 0.02;
+    scene.add(floodlight);
+
+    // Two subtle cool/warm rim lights behind the runners for jersey silhouette separation
+    const coolRim = new THREE.DirectionalLight(0x7DD3FC, 1.15);
+    coolRim.position.set(4.5, 3.4, -5.2);
+    scene.add(coolRim);
+
+    const warmRim = new THREE.DirectionalLight(0xFDE68A, 0.9);
+    warmRim.position.set(-3.8, 2.8, -4.6);
+    scene.add(warmRim);
+
+    // =========================================================================
+    // 4. HIGH-CONTRAST PROCEDURAL TURF & CHALK LINES
+    // =========================================================================
+    function createTurfTexture() {
+      const size = 1024;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+
+      // Base deep stadium turf green
+      ctx.fillStyle = '#184A26';
+      ctx.fillRect(0, 0, size, size);
+
+      // Alternating mowed turf bands along X (yardage axis)
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.055)';
+        ctx.fillRect((i * size) / 16, 0, size / 16, size);
+      }
+
+      // Subtle deterministic turf grain
+      let seed = 1337;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 6500; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // Endzone tint (X > 0 => right half of canvas)
+      ctx.fillStyle = 'rgba(18, 42, 72, 0.36)';
+      ctx.fillRect(size * 0.5, 0, size * 0.5, size);
+
+      // High-contrast crisp chalk goal line (front edge aligns with world X = 0)
+      const goalX = size * 0.5;
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(goalX, 0, 14, size);
+
+      // Sideline boundary (world Z = +1.85)
+      // Plane is 18m x 18m centered at (0,0), so Z = +1.85 maps to v = 0.5 + 1.85/18
+      const sidelineY = Math.round(size * (0.5 + 1.85 / 18));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, sidelineY, size, 18);
+
+      // Out-of-bounds darker turf strip beyond sideline
+      ctx.fillStyle = '#0F2E18';
+      ctx.fillRect(0, sidelineY + 18, size, size - (sidelineY + 18));
+
+      // Yard-hash marks along field side (X < 0)
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.82)';
+      const yardsPerMeter = size / 18;
+      for (let m = 1; m <= 7; m++) {
+        const hx = Math.round(goalX - m * yardsPerMeter);
+        // Sideline tick hashes
+        ctx.fillRect(hx - 2, sidelineY - 26, 4, 16);
+        // Mid-field hash marks
+        ctx.fillRect(hx - 2, Math.round(size * 0.32), 4, 18);
+        // 5-yard line
+        if (m === 5) {
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+          ctx.fillRect(hx - 4, 0, 8, sidelineY);
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.82)';
+        }
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+      return tex;
+    }
+
+    const turfGeo = new THREE.PlaneGeometry(18, 18);
+    const turfMat = new THREE.MeshStandardMaterial({
+      map: createTurfTexture(),
+      roughness: 0.92,
+      metalness: 0.02
+    });
+    const turf = new THREE.Mesh(turfGeo, turfMat);
+    turf.rotation.x = -Math.PI / 2;
+    turf.receiveShadow = true;
+    scene.add(turf);
+
+    // =========================================================================
+    // 5. GLOSSY ORANGE PYLON & VIRTUAL GOAL-LINE PLANE HIGHLIGHT
+    // =========================================================================
+    const pylonGroup = new THREE.Group();
+    // Placed right at the front-edge goal line (X = 0.05) and inside-edge sideline (Z = 1.82)
+    pylonGroup.position.set(0.05, 0, 1.82);
+
+    const pylonMat = new THREE.MeshStandardMaterial({
+      color: 0xFF5500,
+      emissive: 0x3A1100,
+      emissiveIntensity: 0.35,
+      roughness: 0.26,
+      metalness: 0.08
+    });
+    const pylonMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.11), pylonMat);
+    pylonMesh.position.y = 0.23;
+    pylonMesh.castShadow = true;
+    pylonMesh.receiveShadow = true;
+    pylonGroup.add(pylonMesh);
+
+    // Weighted dark base pad
+    const pylonBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.02, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0x18181B, roughness: 0.8 })
+    );
+    pylonBase.position.y = 0.01;
+    pylonGroup.add(pylonBase);
+    scene.add(pylonGroup);
+
+    // Toggleable glowing virtual goal-line plane (front edge at X = 0)
+    const planeHighlightGroup = new THREE.Group();
+
+    // Crisp laser/chalk line on the turf
+    const laserBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.018, 0.008, 7.6),
+      new THREE.MeshBasicMaterial({
+        color: 0xFACC15,
+        transparent: true,
+        opacity: 0.95
+      })
+    );
+    laserBar.position.set(0, 0.006, -1.6);
+    planeHighlightGroup.add(laserBar);
+
+    // Subtle translucent vertical laser curtain so ball crossing plane is unmistakable
+    const planeCurtain = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.6, 1.45),
+      new THREE.MeshBasicMaterial({
+        color: 0xFACC15,
+        transparent: true,
+        opacity: 0.13,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    planeCurtain.rotation.y = Math.PI / 2;
+    planeCurtain.position.set(0, 0.725, -1.6);
+    planeHighlightGroup.add(planeCurtain);
+
+    // Top laser hair-line on the vertical plane
+    const topHair = new THREE.Mesh(
+      new THREE.BoxGeometry(0.008, 0.008, 7.6),
+      new THREE.MeshBasicMaterial({
+        color: 0xFEF08A,
+        transparent: true,
+        opacity: 0.55
+      })
+    );
+    topHair.position.set(0, 1.45, -1.6);
+    planeHighlightGroup.add(topHair);
+
+    scene.add(planeHighlightGroup);
+
+    // =========================================================================
+    // 6. LOW-POLY DETERMINISTIC PLAYER RIGS & FOOTBALL
+    // =========================================================================
+    function createPlayerRig({ jerseyColor, pantsColor, helmetColor, accentColor }) {
+      const root = new THREE.Group();
+
+      const jerseyMat = new THREE.MeshStandardMaterial({
+        color: jerseyColor,
+        roughness: 0.58,
+        metalness: 0.06
+      });
+      const pantsMat = new THREE.MeshStandardMaterial({
+        color: pantsColor,
+        roughness: 0.52,
+        metalness: 0.05
+      });
+      const helmetMat = new THREE.MeshStandardMaterial({
+        color: helmetColor,
+        roughness: 0.22,
+        metalness: 0.25
+      });
+      const skinMat = new THREE.MeshStandardMaterial({
+        color: 0x8D5A3C,
+        roughness: 0.7
+      });
+      const cleatMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        roughness: 0.45
+      });
+
+      const body = new THREE.Group();
+      root.add(body);
+
+      // Torso + shoulder pads
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.54, 0.28), jerseyMat);
+      torso.position.y = 0.27;
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      body.add(torso);
+
+      const pads = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.34), jerseyMat);
+      pads.position.y = 0.48;
+      pads.castShadow = true;
+      body.add(pads);
+
+      // Helmet + facemask
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 0.66, 0);
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 12), helmetMat);
+      helmet.castShadow = true;
+      headGroup.add(helmet);
+
+      const mask = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.1, 0.12),
+        new THREE.MeshStandardMaterial({ color: 0xD4D4D8, roughness: 0.35, metalness: 0.6 })
+      );
+      mask.position.set(0.12, -0.03, 0);
+      headGroup.add(mask);
+      body.add(headGroup);
+
+      // Helper for jointed limb
+      function makeLimb(upperLen, lowerLen, radius, upperMat, lowerMat, endMat) {
+        const hip = new THREE.Group();
+        const upper = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius, radius * 0.88, upperLen, 8),
+          upperMat
+        );
+        upper.position.y = -upperLen * 0.5;
+        upper.castShadow = true;
+        hip.add(upper);
+
+        const knee = new THREE.Group();
+        knee.position.y = -upperLen;
+        hip.add(knee);
+
+        const lower = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.82, radius * 0.72, lowerLen, 8),
+          lowerMat
+        );
+        lower.position.y = -lowerLen * 0.5;
+        lower.castShadow = true;
+        knee.add(lower);
+
+        const end = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.11), endMat);
+        end.position.set(0.04, -lowerLen - 0.02, 0);
+        end.castShadow = true;
+        knee.add(end);
+
+        return { hip, knee, end };
+      }
+
+      const rightArm = makeLimb(0.28, 0.27, 0.062, jerseyMat, skinMat, cleatMat);
+      rightArm.hip.position.set(0.02, 0.5, 0.28);
+      body.add(rightArm.hip);
+
+      const leftArm = makeLimb(0.28, 0.27, 0.062, jerseyMat, skinMat, cleatMat);
+      leftArm.hip.position.set(0.02, 0.5, -0.28);
+      body.add(leftArm.hip);
+
+      const rightLeg = makeLimb(0.38, 0.38, 0.082, pantsMat, skinMat, cleatMat);
+      rightLeg.hip.position.set(0, 0.02, 0.13);
+      body.add(rightLeg.hip);
+
+      const leftLeg = makeLimb(0.38, 0.38, 0.082, pantsMat, skinMat, cleatMat);
+      leftLeg.hip.position.set(0, 0.02, -0.13);
+      body.add(leftLeg.hip);
+
+      return { root, body, headGroup, rightArm, leftArm, rightLeg, leftLeg };
+    }
+
+    // Ball Carrier (Crisp White away jersey, dark navy pants, gold cleats)
+    const runner = createPlayerRig({
+      jerseyColor: 0xF8FAFC,
+      pantsColor: 0x1E293B,
+      helmetColor: 0xE2E8F0,
+      accentColor: 0xFACC15
+    });
+    scene.add(runner.root);
+
+    // Defender (Crimson/Red jersey, obsidian pants, dark helmet)
+    const defender = createPlayerRig({
+      jerseyColor: 0xB91C1C,
+      pantsColor: 0x111827,
+      helmetColor: 0x18181B,
+      accentColor: 0xFFFFFF
+    });
+    scene.add(defender.root);
+
+    // Football with white laces
+    const ballGroup = new THREE.Group();
+    const ballGeo = new THREE.SphereGeometry(0.105, 16, 12);
+    ballGeo.scale(1.58, 0.92, 0.92);
+    const ballMesh = new THREE.Mesh(
+      ballGeo,
+      new THREE.MeshStandardMaterial({
+        color: 0x6B3410,
+        roughness: 0.48,
+        metalness: 0.05
+      })
+    );
+    ballMesh.castShadow = true;
+    ballGroup.add(ballMesh);
+
+    const laces = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.015, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.6 })
+    );
+    laces.position.set(0, 0.095, 0);
+    ballGroup.add(laces);
+    scene.add(ballGroup);
+
+    // =========================================================================
+    // 7. PURE DETERMINISTIC PLAY EVALUATION (ZERO PHYSICS JITTER)
+    // =========================================================================
+    function clamp01(v) {
+      return v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp01((x - edge0) / (edge1 - edge0));
+      return t * t * (3 - 2 * t);
+    }
+
+    function evaluatePlayAtTime(tSec) {
+      const p = clamp01(tSec / DURATION); // 0..1
+
+      // Runner dives from X = -2.35 toward the front-right pylon (X = +0.22, Z = 1.18)
+      const diveStart = smoothstep(0.0, 0.55, p);
+      const diveExtend = smoothstep(0.45, 0.86, p);
+      const landing = smoothstep(0.76, 1.0, p);
+
+      const rx = -2.35 + diveStart * 1.65 + diveExtend * 0.72 + landing * 0.16;
+      const rz = 0.52 + diveStart * 0.52 + diveExtend * 0.42;
+      // Runner drops from upright sprint (0.86m) into low horizontal dive (0.28m)
+      const ry = 0.86 - diveStart * 0.28 - diveExtend * 0.30 - landing * 0.05;
+
+      runner.root.position.set(rx, ry, rz);
+      // Pitch forward into horizontal dive toward +X
+      runner.body.rotation.set(
+        0.12 * diveExtend,
+        -0.22 * diveStart,
+        -(0.28 + diveStart * 0.52 + diveExtend * 0.64)
+      );
+
+      // Right arm extends the football toward the pylon plane
+      runner.rightArm.hip.rotation.set(0.25 * diveExtend, 0, 1.15 + diveExtend * 1.48);
+      runner.rightArm.knee.rotation.set(0, 0, 0.35 - diveExtend * 0.28);
+
+      // Left arm braces
+      runner.leftArm.hip.rotation.set(-0.2, 0, 0.65 - diveExtend * 0.9);
+      runner.leftArm.knee.rotation.set(0, 0, 0.75);
+
+      // Legs drive then trail during dive (knee gets close to turf right around frame 48)
+      const stride = Math.sin(p * Math.PI * 5.0) * (1 - diveExtend * 0.85);
+      runner.rightLeg.hip.rotation.set(0, 0, -0.35 + stride * 0.55 - diveExtend * 0.25);
+      runner.rightLeg.knee.rotation.set(0, 0, -0.55 - diveExtend * 0.45);
+      runner.leftLeg.hip.rotation.set(0, 0, 0.35 - stride * 0.55 + diveExtend * 0.2);
+      runner.leftLeg.knee.rotation.set(0, 0, -0.45 - diveExtend * 0.25);
+
+      // Compute exact world position of runner's right hand for zero-jitter ball attachment
+      runner.root.updateMatrixWorld(true);
+      const handWorld = new THREE.Vector3(0.06, -0.29, 0.02);
+      runner.rightArm.knee.localToWorld(handWorld);
+      ballGroup.position.copy(handWorld);
+      ballGroup.rotation.set(0.18, -0.18, -0.12 + diveExtend * 0.14);
+
+      // Defender lunges in from (-1.4, 1.55) to wrap runner's legs near the 1-yard line
+      const defDive = smoothstep(0.08, 0.78, p);
+      const dx = -1.45 + defDive * 0.92;
+      const dz = 1.58 - defDive * 0.48;
+      const dy = 0.82 - defDive * 0.54;
+      defender.root.position.set(dx, dy, dz);
+      defender.body.rotation.set(
+        -0.18 * defDive,
+        0.58,
+        -(0.32 + defDive * 1.05)
+      );
+      defender.rightArm.hip.rotation.set(0, 0, 1.65 + defDive * 0.75);
+      defender.leftArm.hip.rotation.set(0, 0, 1.45 + defDive * 0.8);
+      defender.rightLeg.hip.rotation.set(0, 0, -0.3);
+      defender.rightLeg.knee.rotation.set(0, 0, -0.45);
+      defender.leftLeg.hip.rotation.set(0, 0, 0.25);
+      defender.leftLeg.knee.rotation.set(0, 0, -0.35);
+
+      // Subtle pylon graze flex right after ball passes plane (p > 0.68)
+      const graze = smoothstep(0.68, 0.84, p) * (1 - smoothstep(0.84, 1.0, p) * 0.4);
+      pylonGroup.rotation.z = -graze * 0.14;
+      pylonGroup.rotation.x = graze * 0.08;
+    }
+
+    // =========================================================================
+    // 8. CAMERA TRANSITION ENGINE (CUBIC EASE-OUT) & ON-DEMAND RENDERING
+    // =========================================================================
+    let activePresetKey = 'pylon';
+    let isZoomed = false;
+    let isPlaying = false;
+    let currentFrame = 48; // Start on the dramatic freeze-frame at the plane (00:01.60 | FR 48)
+    let playTimeSec = currentFrame / FPS;
+    let lastRafTime = null;
+    let needsRender = true;
+
+    const camState = {
+      pos: CAMERA_PRESETS.pylon.pos.clone(),
+      target: CAMERA_PRESETS.pylon.target.clone(),
+      fov: CAMERA_PRESETS.pylon.fovBase
+    };
+
+    const camTransition = {
+      active: false,
+      startTime: 0,
+      durationMs: 520,
+      fromPos: new THREE.Vector3(),
+      toPos: new THREE.Vector3(),
+      fromTarget: new THREE.Vector3(),
+      toTarget: new THREE.Vector3(),
+      fromFov: 46,
+      toFov: 46
+    };
+
+    function applyCameraState() {
+      camera.position.copy(camState.pos);
+      camera.fov = camState.fov;
+      camera.updateProjectionMatrix();
+      camera.lookAt(camState.target);
+    }
+
+    function transitionToPreset(key, zoomOverride = isZoomed) {
+      const preset = CAMERA_PRESETS[key];
+      if (!preset) return;
+      activePresetKey = key;
+      isZoomed = zoomOverride;
+
+      camTransition.active = true;
+      camTransition.startTime = performance.now();
+      camTransition.fromPos.copy(camState.pos);
+      camTransition.toPos.copy(preset.pos);
+      camTransition.fromTarget.copy(camState.target);
+      camTransition.toTarget.copy(preset.target);
+      camTransition.fromFov = camState.fov;
+      camTransition.toFov = isZoomed ? preset.fovZoom : preset.fovBase;
+
+      document.getElementById('camTag').textContent = preset.label;
+      document.querySelectorAll('.pill[data-cam]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.cam === key);
+      });
+
+      requestRender();
+    }
+
+    // =========================================================================
+    // 9. GROUND TRUTH, WEB AUDIO SYNTHESIZER & VERDICT LOCK-IN
+    // =========================================================================
+    const PLAY_TRUTH = {
+      verdict: 'TOUCHDOWN',
+      proofFrame: 48,
+      reason: 'BALL BROKE PLANE BEFORE KNEE TOUCHED TURF'
+    };
+
+    // Lightweight native Web Audio API synthesizer (zero external audio files)
+    const BoothAudio = (() => {
+      let ctx = null;
+      let muted = false;
+      let lastTickTime = 0;
+
+      function ensureCtx() {
+        if (muted) return null;
+        if (!ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return null;
+          ctx = new AudioCtx();
+        }
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        return ctx;
+      }
+
+      function setMuted(next) {
+        muted = next;
+      }
+
+      function isMuted() {
+        return muted;
+      }
+
+      // Subtle tactile click when scrubbing frames (accented on key proof frame)
+      function playTick(isKeyFrame = false) {
+        const ac = ensureCtx();
+        if (!ac) return;
+        const nowMs = performance.now();
+        if (!isKeyFrame && nowMs - lastTickTime < 26) return;
+        lastTickTime = nowMs;
+
+        const t = ac.currentTime;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = isKeyFrame ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(isKeyFrame ? 1680 : 1120, t);
+        osc.frequency.exponentialRampToValueAtTime(isKeyFrame ? 920 : 540, t + 0.022);
+
+        gain.gain.setValueAtTime(isKeyFrame ? 0.09 : 0.045, t);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.024);
+
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(t);
+        osc.stop(t + 0.026);
+      }
+
+      // Crisp dual-tone referee whistle trill on verdict lock-in
+      function playWhistle() {
+        const ac = ensureCtx();
+        if (!ac) return;
+        const t = ac.currentTime;
+        const dur = 0.28;
+
+        const master = ac.createGain();
+        master.gain.setValueAtTime(0.001, t);
+        master.gain.linearRampToValueAtTime(0.16, t + 0.018);
+        master.gain.setValueAtTime(0.16, t + dur - 0.04);
+        master.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+        master.connect(ac.destination);
+
+        // Pea-trill amplitude modulation (~32 Hz)
+        const lfo = ac.createOscillator();
+        const lfoGain = ac.createGain();
+        lfo.frequency.setValueAtTime(32, t);
+        lfoGain.gain.setValueAtTime(0.055, t);
+        lfo.connect(lfoGain);
+        lfoGain.connect(master.gain);
+
+        const o1 = ac.createOscillator();
+        o1.type = 'sine';
+        o1.frequency.setValueAtTime(2840, t);
+        o1.frequency.linearRampToValueAtTime(2920, t + dur * 0.5);
+        o1.frequency.linearRampToValueAtTime(2820, t + dur);
+
+        const o2 = ac.createOscillator();
+        o2.type = 'triangle';
+        o2.frequency.setValueAtTime(3110, t);
+        o2.frequency.linearRampToValueAtTime(3180, t + dur * 0.5);
+        o2.frequency.linearRampToValueAtTime(3090, t + dur);
+
+        const o2Gain = ac.createGain();
+        o2Gain.gain.setValueAtTime(0.42, t);
+
+        o1.connect(master);
+        o2.connect(o2Gain);
+        o2Gain.connect(master);
+
+        lfo.start(t);
+        o1.start(t);
+        o2.start(t);
+        lfo.stop(t + dur);
+        o1.stop(t + dur);
+        o2.stop(t + dur);
+      }
+
+      // Confirmation chime (correct call)
+      function playConfirmChime() {
+        const ac = ensureCtx();
+        if (!ac) return;
+        const base = ac.currentTime + 0.30;
+        const notes = [784.0, 1046.5]; // G5 -> C6
+        notes.forEach((freq, idx) => {
+          const t = base + idx * 0.11;
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.linearRampToValueAtTime(0.13, t + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.28);
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(t);
+          osc.stop(t + 0.30);
+        });
+      }
+
+      // Low broadcast buzzer (missed call)
+      function playMissBuzzer() {
+        const ac = ensureCtx();
+        if (!ac) return;
+        const t = ac.currentTime + 0.30;
+        const dur = 0.34;
+        const gain = ac.createGain();
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+        gain.gain.setValueAtTime(0.13, t + dur - 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+        gain.connect(ac.destination);
+
+        [142, 151].forEach((freq) => {
+          const osc = ac.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, t);
+          const filter = ac.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(520, t);
+          osc.connect(filter);
+          filter.connect(gain);
+          osc.start(t);
+          osc.stop(t + dur);
+        });
+      }
+
+      return { ensureCtx, setMuted, isMuted, playTick, playWhistle, playConfirmChime, playMissBuzzer };
+    })();
+
+    const scrubber = document.getElementById('scrubber');
+    const timecodeEl = document.getElementById('timecode');
+    const playBtn = document.getElementById('playBtn');
+    const playIcon = document.getElementById('playIcon');
+    const stepBackBtn = document.getElementById('stepBack');
+    const stepFwdBtn = document.getElementById('stepFwd');
+    const planeToggle = document.getElementById('planeToggle');
+    const fovToggle = document.getElementById('fovToggle');
+    const muteToggle = document.getElementById('muteToggle');
+    const muteIcon = document.getElementById('muteIcon');
+    const controlDeck = document.getElementById('controlDeck');
+    const verdictTdBtn = document.getElementById('verdictTdBtn');
+    const verdictShortBtn = document.getElementById('verdictShortBtn');
+    const tdSub = document.getElementById('tdSub');
+    const shortSub = document.getElementById('shortSub');
+    const lockHint = document.getElementById('lockHint');
+    const chipPlane = document.getElementById('chipPlane');
+    const chipCams = document.getElementById('chipCams');
+    const chipScrub = document.getElementById('chipScrub');
+
+    // Broadcast Ruling Card elements
+    const rulingCard = document.getElementById('rulingCard');
+    const rulingStatus = document.getElementById('rulingStatus');
+    const rulingScore = document.getElementById('rulingScore');
+    const rulingDetail = document.getElementById('rulingDetail');
+    const rulingFrameLine = document.getElementById('rulingFrameLine');
+    const rulingDelta = document.getElementById('rulingDelta');
+    const rulingReviewLine = document.getElementById('rulingReviewLine');
+    const rulingVerdictTag = document.getElementById('rulingVerdictTag');
+    const jumpProofBtn = document.getElementById('jumpProofBtn');
+    const resetReviewBtn = document.getElementById('resetReviewBtn');
+
+    let isLocked = false;
+    let armedVerdict = null;
+    let armTimer = null;
+    const reviewUsed = {
+      planeLine: true,
+      camsVisited: new Set(['pylon']),
+      scrubbed: false
+    };
+
+    function updateReviewChips() {
+      chipPlane.classList.toggle('used', reviewUsed.planeLine);
+      chipCams.textContent = `CAMS ${reviewUsed.camsVisited.size}/3`;
+      chipCams.classList.toggle('used', reviewUsed.camsVisited.size > 1);
+      chipScrub.classList.toggle('used', reviewUsed.scrubbed);
+    }
+
+    function disarmVerdict() {
+      armedVerdict = null;
+      if (armTimer) {
+        clearTimeout(armTimer);
+        armTimer = null;
+      }
+      verdictTdBtn.classList.remove('armed');
+      verdictShortBtn.classList.remove('armed');
+      tdSub.textContent = 'TAP TO ARM';
+      shortSub.textContent = 'TAP TO ARM';
+      if (!isLocked) {
+        lockHint.textContent = 'TAP TO ARM';
+      }
+    }
+
+    function lockVerdict(choice) {
+      isLocked = true;
+      isPlaying = false;
+      setPlayIcon(false);
+      disarmVerdict();
+
+      // Freeze controls & disable verdict buttons
+      controlDeck.classList.add('locked');
+      verdictTdBtn.disabled = true;
+      verdictShortBtn.disabled = true;
+      scrubber.disabled = true;
+      lockHint.textContent = `LOCKED FR ${String(currentFrame).padStart(2, '0')}`;
+
+      // Evaluate truth & frame accuracy
+      const isCorrect = choice === PLAY_TRUTH.verdict;
+      const delta = currentFrame - PLAY_TRUTH.proofFrame;
+      const absDelta = Math.abs(delta);
+      const frameAcc = Math.max(0, Math.round(100 - absDelta * 6));
+
+      // Audio feedback: whistle + chime or buzzer
+      BoothAudio.playWhistle();
+      if (isCorrect) {
+        BoothAudio.playConfirmChime();
+      } else {
+        BoothAudio.playMissBuzzer();
+      }
+
+      // Populate & reveal Broadcast Ruling Card
+      rulingCard.classList.toggle('overturned', !isCorrect);
+      rulingStatus.textContent = isCorrect ? 'CALL CONFIRMED' : 'CALL OVERTURNED';
+      rulingScore.textContent = `${frameAcc}% FRAME ACC`;
+      rulingDetail.textContent = `OFFICIAL RULING: ${PLAY_TRUTH.verdict} — ${PLAY_TRUTH.reason}`;
+      rulingFrameLine.textContent = `LOCKED FR ${String(currentFrame).padStart(2, '0')} vs PROOF FR ${String(PLAY_TRUTH.proofFrame).padStart(2, '0')}`;
+      rulingDelta.textContent = delta === 0 ? 'EXACT' : `${delta > 0 ? '+' : ''}${delta} FR`;
+
+      const usedList = [];
+      if (reviewUsed.planeLine) usedList.push('PLANE');
+      usedList.push(`${reviewUsed.camsVisited.size} CAM${reviewUsed.camsVisited.size > 1 ? 'S' : ''}`);
+      if (reviewUsed.scrubbed) usedList.push('SCRUB');
+      rulingReviewLine.textContent = `REVIEW USED: ${usedList.join(' · ')}`;
+      rulingVerdictTag.textContent = choice === 'TOUCHDOWN' ? 'YOUR CALL: TD' : 'YOUR CALL: SHORT';
+
+      rulingCard.classList.add('visible');
+    }
+
+    function handleVerdictTap(choice) {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+
+      if (armedVerdict === choice) {
+        lockVerdict(choice);
+        return;
+      }
+
+      // First tap arms the chosen verdict (prevents accidental misfire while scrubbing)
+      disarmVerdict();
+      armedVerdict = choice;
+      BoothAudio.playTick(true);
+
+      if (choice === 'TOUCHDOWN') {
+        verdictTdBtn.classList.add('armed');
+        tdSub.textContent = 'TAP AGAIN TO LOCK';
+      } else {
+        verdictShortBtn.classList.add('armed');
+        shortSub.textContent = 'TAP AGAIN TO LOCK';
+      }
+      lockHint.textContent = 'CONFIRM CALL';
+
+      armTimer = setTimeout(() => {
+        disarmVerdict();
+      }, 3200);
+    }
+
+    verdictTdBtn.addEventListener('click', () => handleVerdictTap('TOUCHDOWN'));
+    verdictShortBtn.addEventListener('click', () => handleVerdictTap('SHORT'));
+
+    jumpProofBtn.addEventListener('click', () => {
+      BoothAudio.playTick(true);
+      setFrame(PLAY_TRUTH.proofFrame, false);
+    });
+
+    resetReviewBtn.addEventListener('click', () => {
+      isLocked = false;
+      disarmVerdict();
+      controlDeck.classList.remove('locked');
+      verdictTdBtn.disabled = false;
+      verdictShortBtn.disabled = false;
+      scrubber.disabled = false;
+      rulingCard.classList.remove('visible');
+      reviewUsed.camsVisited = new Set([activePresetKey]);
+      reviewUsed.scrubbed = false;
+      reviewUsed.planeLine = planeHighlightGroup.visible;
+      updateReviewChips();
+      setFrame(36, false);
+    });
+
+    muteToggle.addEventListener('click', () => {
+      const nextMuted = !BoothAudio.isMuted();
+      BoothAudio.setMuted(nextMuted);
+      muteToggle.setAttribute('aria-pressed', String(nextMuted));
+      muteIcon.innerHTML = nextMuted
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>';
+      if (!nextMuted) BoothAudio.playTick(false);
+    });
+
+    function updateTimecodeDisplay(tSec, frameIdx) {
+      const clampedT = Math.max(0, Math.min(DURATION, tSec));
+      const secs = Math.floor(clampedT);
+      const hundredths = Math.floor((clampedT - secs) * 100);
+      const fr = String(Math.round(frameIdx)).padStart(2, '0');
+      timecodeEl.textContent = `00:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')} | FR ${fr}`;
+    }
+
+    function setPlayIcon(playing) {
+      playIcon.innerHTML = playing
+        ? '<rect x="3" y="2.5" width="3.6" height="11" rx="0.8"/><rect x="9.4" y="2.5" width="3.6" height="11" rx="0.8"/>'
+        : '<path d="M4 2.5L13.5 8L4 13.5V2.5Z" />';
+    }
+
+    function setFrame(frameIdx, playAudioTick = false) {
+      const nextFrame = Math.max(0, Math.min(TOTAL_FRAMES, Math.round(frameIdx)));
+      const changed = nextFrame !== currentFrame;
+      currentFrame = nextFrame;
+      playTimeSec = currentFrame / FPS;
+      scrubber.value = String(currentFrame);
+      evaluatePlayAtTime(playTimeSec);
+      updateTimecodeDisplay(playTimeSec, currentFrame);
+      if (playAudioTick && changed) {
+        BoothAudio.playTick(currentFrame === PLAY_TRUTH.proofFrame);
+      }
+      requestRender();
+    }
+
+    playBtn.addEventListener('click', () => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      if (!isPlaying && currentFrame >= TOTAL_FRAMES) {
+        currentFrame = 0;
+        playTimeSec = 0;
+      }
+      isPlaying = !isPlaying;
+      lastRafTime = null;
+      setPlayIcon(isPlaying);
+      requestRender();
+    });
+
+    stepBackBtn.addEventListener('click', () => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      isPlaying = false;
+      setPlayIcon(false);
+      reviewUsed.scrubbed = true;
+      updateReviewChips();
+      setFrame(currentFrame - 1, true);
+    });
+
+    stepFwdBtn.addEventListener('click', () => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      isPlaying = false;
+      setPlayIcon(false);
+      reviewUsed.scrubbed = true;
+      updateReviewChips();
+      setFrame(currentFrame + 1, true);
+    });
+
+    scrubber.addEventListener('input', (e) => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      isPlaying = false;
+      setPlayIcon(false);
+      reviewUsed.scrubbed = true;
+      updateReviewChips();
+      setFrame(Number(e.target.value), true);
+    });
+
+    document.querySelectorAll('.pill[data-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isLocked) return;
+        BoothAudio.ensureCtx();
+        disarmVerdict();
+        reviewUsed.camsVisited.add(btn.dataset.cam);
+        updateReviewChips();
+        transitionToPreset(btn.dataset.cam, isZoomed);
+      });
+    });
+
+    planeToggle.addEventListener('click', () => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      const next = planeToggle.getAttribute('aria-pressed') !== 'true';
+      planeToggle.setAttribute('aria-pressed', String(next));
+      planeHighlightGroup.visible = next;
+      if (next) reviewUsed.planeLine = true;
+      updateReviewChips();
+      requestRender();
+    });
+
+    fovToggle.addEventListener('click', () => {
+      if (isLocked) return;
+      BoothAudio.ensureCtx();
+      disarmVerdict();
+      const next = fovToggle.getAttribute('aria-pressed') !== 'true';
+      fovToggle.setAttribute('aria-pressed', String(next));
+      fovToggle.innerHTML = next ? 'ZOOM 1.6&times;' : 'ZOOM 1.0&times;';
+      transitionToPreset(activePresetKey, next);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      requestRender();
+    });
+
+    updateReviewChips();
+
+    // =========================================================================
+    // 10. BATTERY-FRIENDLY ON-DEMAND RENDER LOOP
+    // =========================================================================
+    let rafId = null;
+
+    function requestRender() {
+      needsRender = true;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    function tick(now) {
+      rafId = null;
+
+      // 1) Advance deterministic playback if playing
+      if (isPlaying) {
+        if (lastRafTime !== null) {
+          const dt = Math.min((now - lastRafTime) / 1000, 0.05);
+          playTimeSec += dt;
+          if (playTimeSec >= DURATION) {
+            playTimeSec = DURATION;
+            isPlaying = false;
+            setPlayIcon(false);
+          }
+          currentFrame = Math.round(playTimeSec * FPS);
+          scrubber.value = String(currentFrame);
+          evaluatePlayAtTime(playTimeSec);
+          updateTimecodeDisplay(playTimeSec, currentFrame);
+          needsRender = true;
+        }
+        lastRafTime = now;
+      } else {
+        lastRafTime = null;
+      }
+
+      // 2) Advance smooth cubic ease-out camera transition
+      if (camTransition.active) {
+        const rawT = clamp01((now - camTransition.startTime) / camTransition.durationMs);
+        const easeOutCubic = 1 - Math.pow(1 - rawT, 3);
+
+        camState.pos.lerpVectors(camTransition.fromPos, camTransition.toPos, easeOutCubic);
+        camState.target.lerpVectors(camTransition.fromTarget, camTransition.toTarget, easeOutCubic);
+        camState.fov = camTransition.fromFov + (camTransition.toFov - camTransition.fromFov) * easeOutCubic;
+        applyCameraState();
+        needsRender = true;
+
+        if (rawT >= 1) {
+          camTransition.active = false;
+        }
+      }
+
+      // 3) Render only when dirty
+      if (needsRender) {
+        renderer.render(scene, camera);
+        needsRender = false;
+      }
+
+      // Continue loop ONLY if playing or transitioning cameras (idle = 0% GPU/battery)
+      if (isPlaying || camTransition.active) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    // Initial deterministic frame & camera setup
+    applyCameraState();
+    setFrame(48);
+  </script>
+</body>
+</html>

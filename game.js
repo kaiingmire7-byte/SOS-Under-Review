@@ -119,6 +119,55 @@
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuf = buf;
       this._buildCrowd();
+      if (this.muted) this.master.gain.value = 0;
+    },
+
+    muted: false,
+    _lastScrubTick: 0,
+
+    toggleMute() {
+      this.init();
+      this.muted = !this.muted;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : 0.82, this.ctx.currentTime, 0.02);
+      }
+      return this.muted;
+    },
+
+    // Rising low-pass crowd swell heading into the final 30% of the play
+    crowdSwell() {
+      if (this.muted || !this.ctx || !this.noiseBuf) return;
+      const ctx = this.ctx, t = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(240, t);
+      filt.frequency.exponentialRampToValueAtTime(980, t + 0.55);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.42);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.68);
+      src.connect(filt); filt.connect(g); g.connect(this.master);
+      src.start(t); src.stop(t + 0.7);
+    },
+
+    // Subtle tape-stop / scrub tick when dragging the Replay Assist scrubber
+    scrubTick() {
+      if (this.muted || !this.ctx) return;
+      const now = performance.now();
+      if (now - this._lastScrubTick < 32) return;
+      this._lastScrubTick = now;
+      const ctx = this.ctx, t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1180, t);
+      osc.frequency.exponentialRampToValueAtTime(520, t + 0.018);
+      g.gain.setValueAtTime(0.045, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.02);
+      osc.connect(g); g.connect(this.master);
+      osc.start(t); osc.stop(t + 0.022);
     },
 
     resume() {
@@ -2784,11 +2833,17 @@
   function updateHeatUI() {
     const shown = Math.round(clamp(state.heat, 0, 100));
     el.heatFill.style.width = `${shown}%`;
-    el.heatMeter.dataset.level = shown >= 75 ? 'hot' : shown >= 40 ? 'warm' : 'cool';
-    el.heatMeter.classList.toggle('is-hot', shown >= 75);
+    el.heatMeter.dataset.level = shown >= 70 ? 'hot' : shown >= 40 ? 'warm' : 'cool';
+    el.heatMeter.classList.toggle('is-hot', shown >= 70);
     el.heatPct.textContent = `${shown}%`;
     const track = el.heatMeter.querySelector('.heat-track');
     if (track) track.setAttribute('aria-valuenow', String(shown));
+    const reviewBadge = document.getElementById('reviewBadge');
+    if (reviewBadge) {
+      const lateClock = state.phase === 'live' && (state.quarterSeconds <= 18 || (state.clockMax > 0 && state.clock / state.clockMax <= 0.35));
+      const highHeat = shown >= 70 && (state.phase === 'live' || state.phase === 'replay');
+      reviewBadge.classList.toggle('is-tension', !!(lateClock || highHeat));
+    }
   }
 
   function setHeat(value) {
@@ -3750,23 +3805,35 @@
       return;
     }
     const prevT = state.liveTime;
+    const prevProgress = dur > 0 ? prevT / dur : 0;
     if (state.hitStop > 0) {
       state.hitStop = Math.max(0, state.hitStop - dt);
     } else {
-      const nextT = Math.min(dur, prevT + dt * cfg.speed);
+      // 2-beat broadcast rhythm: brisk 0-70% flow, deliberate tension into impact
+      const paceMult = prevProgress < 0.70 ? 1.10 : (prevProgress < 0.86 ? 0.92 : 1.0);
+      const nextT = Math.min(dur, prevT + dt * cfg.speed * paceMult);
+      const nextProgress = dur > 0 ? nextT / dur : 0;
+
+      // Rising low-pass crowd swell heading into the final 30% of the play
+      if (prevProgress < 0.70 && nextProgress >= 0.70) {
+        Sound.crowdSwell();
+      }
+
       const hit = sc.hitTimes.find(h => h > prevT + 1e-5 && h <= nextT + 1e-5);
       if (hit !== undefined && prevT < dur) {
         state.liveTime = hit;
-        state.hitStop = 0.06;
+        state.hitStop = 0.08; // 80ms broadcast hit-stop
         state.hitShake = 1;
         state.hitShakeDir = computeHitDirection(sc, state.current, hit);
+        Sound.thud(0.11);
       } else {
         state.liveTime = nextT;
       }
     }
-    state.hitShake = Math.max(0, state.hitShake - dt / 0.26);
-    state.shake = Math.max(0, state.shake - dt * 3.2);
+    state.hitShake = Math.max(0, state.hitShake - dt / 0.22);
+    state.shake = Math.max(0, state.shake - dt * 3.4);
     updateClockUI();
+    updateHeatUI();
   }
 
   function update(dt) {
@@ -3775,7 +3842,9 @@
       updateLive(dt);
     } else if (state.phase === 'replay') {
       updateAmbientDebris(dt, false);
-      state.shake = Math.max(0, state.shake - dt * 4);
+      // Cancel any lingering shake in Replay Assist so frame-by-frame judging stays readable
+      state.hitShake = 0;
+      state.shake = 0;
       if (state.scrubActive > 0) {
         state.scrubActive = Math.max(0, state.scrubActive - dt);
         if (state.scrubActive === 0) el.frameBadge.classList.remove('is-visible');
@@ -5193,7 +5262,18 @@
         t = clamp(state.liveTime, 0, state.current.duration);
         sample = sc.sample(t);
         cam = sc.liveCamera(t);
-        cam = { x: cam.x + Math.sin(time * 0.86) * 0.026, y: cam.y + Math.cos(time * 0.68) * 0.022, zoom: cam.zoom };
+        // 70-85% progress: ease-out snap-zoom (18% push-in) toward ball / pylon focal point
+        const dur = state.current.duration || 2.6;
+        const p = clamp(t / dur, 0, 1);
+        const snapRaw = clamp((p - 0.70) / 0.15, 0, 1);
+        const snapEase = 1 - Math.pow(1 - snapRaw, 3);
+        const focalX = sample.ball ? sample.ball.x : cam.x;
+        const focalY = sample.ball ? sample.ball.y : cam.y;
+        cam = {
+          x: lerp(cam.x, focalX, 0.28 * snapEase) + Math.sin(time * 0.86) * 0.026,
+          y: lerp(cam.y, focalY, 0.28 * snapEase) + Math.cos(time * 0.68) * 0.022,
+          zoom: cam.zoom * (1 + 0.18 * snapEase)
+        };
         mode = 'live';
       } else if (state.phase === 'replay') {
         t = sc.replayStart + clamp(state.replayProgress, 0, 1) * (sc.replayEnd - sc.replayStart);
@@ -5901,7 +5981,24 @@
     try { new ResizeObserver(resizeCanvas).observe(stage); } catch (err) { /* noop */ }
   }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-  window.addEventListener('pointerdown', () => Sound.resume(), { passive: true });
+  window.addEventListener('pointerdown', () => { Sound.init(); Sound.resume(); }, { passive: true });
+  const muteBtn = document.getElementById('muteBtn');
+  const muteIcon = document.getElementById('muteIcon');
+  if (muteBtn) {
+    muteBtn.addEventListener('click', () => {
+      const muted = Sound.toggleMute();
+      muteBtn.setAttribute('aria-pressed', String(muted));
+      if (muteIcon) {
+        muteIcon.innerHTML = muted
+          ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>'
+          : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>';
+      }
+    });
+  }
+  const scrubInput = document.getElementById('scrubber');
+  if (scrubInput) {
+    scrubInput.addEventListener('input', () => Sound.scrubTick());
+  }
 
   resizeCanvas();
   updateScoreUI();

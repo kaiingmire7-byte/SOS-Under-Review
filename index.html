@@ -31,6 +31,12 @@
             <div id="heatFill" class="heat-fill"></div>
           </div>
         </div>
+        <button id="muteBtn" class="mute-btn" type="button" aria-pressed="false" aria-label="Mute or unmute audio" title="Toggle audio">
+          <svg id="muteIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -41,6 +47,7 @@
       <div id="playLabel" class="play-label" aria-live="polite"></div>
 
       <div class="stage-top-pills">
+        <div id="reviewBadge" class="review-badge" aria-hidden="true"><span class="review-dot"></span><span>OFFICIAL REVIEW</span></div>
         <div id="frameBadge" class="frame-badge" aria-hidden="true"><b>0.25×</b><span>FRAME</span></div>
         <button id="camPill" class="cam-pill" type="button" aria-label="Switch replay camera">
           <span class="cam-dot" aria-hidden="true"></span>
